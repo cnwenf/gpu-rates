@@ -1,0 +1,67 @@
+export const DAY = 86_400_000;
+
+const CADENCE_DAYS = { daily: 1, weekly: 7, monthly: 31, irregular: 0 };
+
+export const MARKET_ORDER = ['on_demand', 'spot', 'community', 'shared', 'reserved', 'reserved_1y', 'reserved_3y', 'serverless'];
+
+export function publicURL(value) {
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+export function selectPoints(points, days, snapshot) {
+  const anchor = Date.parse(snapshot);
+  const end = Number.isFinite(anchor) ? Math.floor(anchor / DAY) * DAY : Infinity;
+  const start = days && Number.isFinite(end) ? end - (days - 1) * DAY : -Infinity;
+  const observations = new Map();
+
+  for (const point of points || []) {
+    if (!point || !/^\d{4}-\d{2}-\d{2}$/.test(point.date) || !Number.isFinite(point.value)) continue;
+    const time = Date.parse(point.date);
+    if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== point.date) continue;
+    if (time >= start && time <= end) observations.set(time, { ...point, time });
+  }
+  return [...observations.values()].sort((first, second) => first.time - second.time);
+}
+
+export function segments(points, cadenceDays = 1) {
+  const groups = [];
+  let previous = null;
+  for (const point of points) {
+    const interval = CADENCE_DAYS[point.cadence] ?? cadenceDays;
+    if (!previous || point.time - previous.time > interval * DAY ||
+        point.source !== previous.source || point.segment !== previous.segment ||
+        point.cadence !== previous.cadence) groups.push([]);
+    groups.at(-1).push(point);
+    previous = point;
+  }
+  return groups;
+}
+
+export function marketSort(first, second) {
+  const rank = (market) => {
+    const index = MARKET_ORDER.indexOf(market);
+    return index === -1 ? MARKET_ORDER.length : index;
+  };
+  return rank(first) - rank(second) || first.localeCompare(second);
+}
+
+export function filterQuotes(quotes, filters, { gpus, providers }) {
+  const terms = filters.query?.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean) || [];
+  return quotes.filter((quote) => {
+    if (filters.gpu && filters.gpu !== quote.gpu) return false;
+    if (filters.provider && filters.provider !== quote.provider) return false;
+    if (filters.market && filters.market !== quote.market) return false;
+    if (!terms.length) return true;
+    const text = [
+      gpus.get(quote.gpu)?.name, quote.gpu, providers.get(quote.provider)?.name, quote.provider,
+      quote.region, quote.configuration,
+    ].filter(Boolean).join(' ').toLocaleLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
+}

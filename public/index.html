@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141415">
+  <meta name="description" content="Compare public cloud GPU rental quotes and track historical prices in USD per GPU-hour.">
+  <title>GPU Rates · Cloud GPU rental prices</title>
+  <link rel="canonical" href="https://cnwenf.github.io/gpu-rates/">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#compare" data-copy="skip">Skip to prices</a>
+  <header class="masthead">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./">
+        <svg class="icon brand-mark" aria-hidden="true"><use href="icons.svg#chip"></use></svg>
+        <span data-copy="brand">GPU Rates</span>
+      </a>
+      <nav class="navigation" id="navigation" aria-label="Main navigation" data-aria="navigation">
+        <a href="#quotes" aria-current="location" data-view="quotes" data-copy="quotes">Latest quotes</a>
+        <a href="#history" data-view="history" data-copy="history">GPU history</a>
+        <button type="button" data-open="sources" data-copy="sources">Data sources</button>
+      </nav>
+      <div class="mast-settings">
+        <label class="language-select select">
+          <svg class="icon leading-icon" aria-hidden="true"><use href="icons.svg#globe"></use></svg>
+          <span class="sr-only" data-copy="language">Display language</span>
+          <select id="language">
+            <option value="auto" data-copy="auto">Automatic</option>
+            <option value="en" lang="en">English</option>
+            <option value="zh-Hans" lang="zh-Hans">简体中文</option>
+          </select>
+          <svg class="icon trailing-icon" aria-hidden="true"><use href="icons.svg#down"></use></svg>
+        </label>
+        <button class="icon-button nav-toggle" id="nav-toggle" type="button" aria-label="Main navigation" data-aria="navigation" aria-controls="navigation" aria-expanded="false">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#menu"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="load-error" class="status-banner" hidden>
+      <div class="wrap">
+        <p role="alert" data-copy="loadError">The price snapshot couldn’t be loaded.</p>
+        <button class="text-button" id="retry" type="button" data-copy="retry">Try again</button>
+      </div>
+    </div>
+    <section class="hero" aria-labelledby="headline">
+      <div class="wrap hero-grid">
+        <div class="hero-text">
+          <h1 id="headline" data-copy="headline">Cloud GPU rental prices</h1>
+          <p class="hero-copy" data-copy="description">Compare cloud providers in USD per GPU-hour, and see how rental prices have moved.</p>
+          <dl id="coverage" class="coverage"></dl>
+        </div>
+        <section class="index-panel panel" aria-labelledby="index-heading">
+          <div class="chart-head">
+            <div>
+              <p class="section-label" data-copy="marketTrend">Market trend</p>
+              <h2 id="index-heading">H100 rental benchmark</h2>
+            </div>
+            <div class="range-control" id="index-ranges" role="group" aria-label="Benchmark time range" data-aria="indexRange"></div>
+          </div>
+          <div class="chart-stat">
+            <strong id="index-value" class="chart-value">—</strong>
+            <span id="index-unit" class="chart-unit"></span>
+            <span id="index-change" class="chart-change" hidden></span>
+          </div>
+          <div id="index-chart" class="plot"></div>
+          <div class="chart-foot">
+            <p id="index-caption" class="chart-caption" aria-live="polite"></p>
+            <button type="button" class="text-button" data-open="sources" data-copy="methodology">Methodology</button>
+          </div>
+          <div id="index-legend" class="legend"></div>
+          <details class="data-details" id="index-data" hidden>
+            <summary data-copy="chartData">View chart data</summary>
+            <div class="observations" tabindex="0" role="region" aria-label="Chart observations" data-aria="observations"></div>
+          </details>
+        </section>
+      </div>
+    </section>
+
+    <section class="wrap workspace" id="compare" aria-labelledby="workspace-heading">
+      <h2 id="workspace-heading" class="sr-only" data-copy="compare">Compare GPUs</h2>
+      <div class="workspace-tabs" role="tablist" aria-label="Price views" data-aria="views">
+        <button id="tab-quotes" type="button" role="tab" aria-selected="true" aria-controls="quotes" data-view="quotes" data-copy="quotes">Latest quotes</button>
+        <button id="tab-history" type="button" role="tab" aria-selected="false" aria-controls="history" data-view="history" tabindex="-1" data-copy="history">GPU history</button>
+      </div>
+
+      <section id="quotes" role="tabpanel" aria-labelledby="tab-quotes">
+        <div class="directory-heading">
+          <div>
+            <h3 data-copy="quoteHeading">Compare rental quotes</h3>
+            <p class="directory-meta"><span data-copy="priceUnit">USD per GPU-hour</span><span id="updated"></span></p>
+          </div>
+        </div>
+        <div class="filters">
+          <label class="search">
+            <svg class="icon leading-icon" aria-hidden="true"><use href="icons.svg#search"></use></svg>
+            <span class="sr-only" data-copy="searchLabel">Search quotes</span>
+            <input id="search" type="search" placeholder="Search GPU, provider or region" data-placeholder="searchPlaceholder" autocomplete="off">
+          </label>
+          <label class="select">
+            <span class="sr-only" data-copy="gpuFilter">Filter by GPU</span>
+            <select id="filter-gpu"><option value="" data-copy="allGpus">All GPUs</option></select>
+            <svg class="icon trailing-icon" aria-hidden="true"><use href="icons.svg#down"></use></svg>
+          </label>
+          <label class="select">
+            <span class="sr-only" data-copy="providerFilter">Filter by provider</span>
+            <select id="filter-provider"><option value="" data-copy="allProviders">All providers</option></select>
+            <svg class="icon trailing-icon" aria-hidden="true"><use href="icons.svg#down"></use></svg>
+          </label>
+          <label class="select">
+            <span class="sr-only" data-copy="marketFilter">Filter by rental type</span>
+            <select id="filter-market"><option value="" data-copy="allMarkets">All rental types</option></select>
+            <svg class="icon trailing-icon" aria-hidden="true"><use href="icons.svg#down"></use></svg>
+          </label>
+        </div>
+        <div class="results">
+          <p id="results" role="status" data-copy="loading">Loading price data…</p>
+          <div class="result-actions">
+            <label class="check"><input id="include-previous" type="checkbox"><span data-copy="includePrevious">Include older or unavailable quotes</span></label>
+            <button class="text-button" type="button" id="reset" data-copy="reset" hidden>Clear filters</button>
+          </div>
+        </div>
+        <div class="table-frame">
+          <table class="quotes-table" aria-describedby="quote-hint">
+            <colgroup><col class="gpu-col"><col class="provider-col"><col class="market-col"><col class="price-col"><col class="source-col"></colgroup>
+            <thead>
+              <tr>
+                <th scope="col" id="sort-gpu"><button type="button" data-sort="gpu"><span data-copy="gpu">GPU</span><svg class="icon sort-icon" aria-hidden="true"><use href="icons.svg#sort"></use></svg></button></th>
+                <th scope="col" class="provider-col"><button type="button" data-sort="provider"><span data-copy="provider">Provider</span><svg class="icon sort-icon" aria-hidden="true"><use href="icons.svg#sort"></use></svg></button></th>
+                <th scope="col" class="market-col" data-copy="market">Rental type</th>
+                <th scope="col" class="number"><button type="button" data-sort="price"><span data-copy="price">Hourly rate</span><svg class="icon sort-icon" aria-hidden="true"><use href="icons.svg#sort"></use></svg></button></th>
+                <th scope="col" class="source-col" data-copy="source">Source</th>
+              </tr>
+            </thead>
+            <tbody id="quote-rows"><tr><td class="blank" colspan="5" data-copy="loading">Loading price data…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="table-footer">
+          <p id="quote-hint" data-copy="quoteHint">Select a GPU for its price history. Source shows the original rate and any rental terms.</p>
+          <div id="pager" class="pager" role="group" aria-label="Quote pages" data-aria="pages" hidden>
+            <button class="icon-button" id="prev" type="button" aria-label="Previous page" data-aria="prev">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#left"></use></svg>
+            </button>
+            <span id="page-count"></span>
+            <button class="icon-button" id="next" type="button" aria-label="Next page" data-aria="next">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#right"></use></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
+        <div class="directory-heading">
+          <div>
+            <h3 data-copy="historyHeading">GPU price history</h3>
+            <p class="directory-meta" data-copy="historyIntro">Track the global benchmark and compare individual providers.</p>
+          </div>
+        </div>
+        <div class="history-filters">
+          <label class="select">
+            <span class="sr-only" data-copy="historyGpu">GPU for the price history</span>
+            <select id="history-gpu"><option value="" data-copy="loading">Loading price data…</option></select>
+            <svg class="icon trailing-icon" aria-hidden="true"><use href="icons.svg#down"></use></svg>
+          </label>
+          <label class="select">
+            <span class="sr-only" data-copy="historyMarket">Rental type for the price history</span>
+            <select id="history-market"><option value="" data-copy="loading">Loading price data…</option></select>
+            <svg class="icon trailing-icon" aria-hidden="true"><use href="icons.svg#down"></use></svg>
+          </label>
+          <details id="provider-details" class="provider-picker">
+            <summary class="soft-button"><span id="compare-providers" data-copy="compareProviders">Compare providers</span><svg class="icon" aria-hidden="true"><use href="icons.svg#down"></use></svg></summary>
+            <div class="provider-menu" id="history-providers"></div>
+          </details>
+        </div>
+        <section class="history-panel panel" aria-labelledby="history-chart-heading">
+          <div class="chart-head">
+            <div>
+              <h4 id="history-chart-heading" data-copy="historyHeading">GPU price history</h4>
+              <p class="section-label" data-copy="priceUnit">USD per GPU-hour</p>
+            </div>
+            <div class="range-control" id="history-ranges" role="group" aria-label="GPU history time range" data-aria="historyRange"></div>
+          </div>
+          <div id="history-legend" class="legend"></div>
+          <div id="history-chart" class="plot plot-history"></div>
+          <p id="history-caption" class="chart-caption history-caption" aria-live="polite"></p>
+          <details class="data-details" id="history-data" hidden>
+            <summary data-copy="chartData">View chart data</summary>
+            <div class="observations" tabindex="0" role="region" aria-label="Chart observations" data-aria="observations"></div>
+          </details>
+        </section>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="icons.svg#chip"></use></svg><span data-copy="brand">GPU Rates</span></a>
+      <button type="button" class="text-button" data-open="sources" data-copy="sources">Data sources</button>
+      <a href="https://github.com/cnwenf/gpu-rates" target="_blank" rel="noopener noreferrer" data-copy="github">GitHub</a>
+    </div>
+  </footer>
+
+  <dialog id="sources-dialog" aria-labelledby="sources-heading">
+    <div class="dialog-top">
+      <h2 id="sources-heading" data-copy="sourcesHeading">Data sources and methodology</h2>
+      <button class="icon-button" type="button" data-close aria-label="Close" data-aria="close"><svg class="icon" aria-hidden="true"><use href="icons.svg#close"></use></svg></button>
+    </div>
+    <div class="method">
+      <p data-copy="quoteMethod">Quoted rates use USD per GPU-hour. Region, card count, availability and commitment affect the final rental cost.</p>
+      <p id="index-method"></p>
+      <p data-copy="historyMethod">Charts show published observations. Breaks mark missing periods or a change of source or cadence.</p>
+      <p data-copy="providerMethod">Provider curves show the lowest eligible listed rate per period across configurations and regions covered. Monthly dates identify the observation month.</p>
+    </div>
+    <div id="source-notes" class="method"></div>
+    <div id="sources-content" class="sources-content"></div>
+  </dialog>
+  <dialog id="quote-dialog" aria-labelledby="source-heading">
+    <div class="dialog-top">
+      <h2 id="source-heading" data-copy="quoteSource">Quote source</h2>
+      <button class="icon-button" type="button" data-close aria-label="Close" data-aria="close"><svg class="icon" aria-hidden="true"><use href="icons.svg#close"></use></svg></button>
+    </div>
+    <div id="quote-detail"></div>
+  </dialog>
+  <noscript>This dashboard needs JavaScript to load public GPU rental prices.</noscript>
+</body>
+</html>
