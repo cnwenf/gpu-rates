@@ -7,7 +7,7 @@ const RANGES = [30, 90, 365, 0];
 const $ = id => document.getElementById(id);
 const filters = { query: '', gpu: '', provider: '', market: '' };
 const sort = { field: null, direction: 1 };
-const chartRanges = { index: 365, history: 365 };
+const chartRanges = { index: 90, history: 90 };
 const historyChoice = { gpu: '', market: '', providers: new Set() };
 
 let language = 'en';
