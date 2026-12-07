@@ -7,11 +7,6 @@ export const MARKET_ORDER = ['on_demand', 'spot', 'community', 'shared', 'reserv
 const POPULAR_BENCHMARKS = [
   'h100-sxm', 'h200', 'b200', 'b300', 'a100-80', 'l40s', 'rtx-4090', 'rtx-5090', 'mi300x',
 ];
-const BENCHMARK_SOURCES = {
-  observed: 'gpu-economy-history',
-  reconstructed: 'skypilot-history',
-};
-
 export function publicURL(value) {
   if (typeof value !== 'string') return '';
   try {
@@ -43,8 +38,8 @@ export function benchmarkModels(series) {
     if (line.provider || line.market !== 'on_demand') continue;
     const points = selectPoints(line.points.filter(point =>
       point.cadence === 'weekly' && point.sample >= 2 && point.value > 0 &&
-      BENCHMARK_SOURCES[point.segment] === point.source), 0);
-    if (points.filter(point => point.segment === 'observed').length >= 2) {
+      point.segment === 'observed' && point.source === 'gpu-economy-history'), 0);
+    if (points.length >= 2) {
       models.set(line.gpu, points);
     }
   }

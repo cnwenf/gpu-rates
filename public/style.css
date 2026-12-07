@@ -175,10 +175,7 @@ button, a, input, select, summary {
 .history-caption { margin-top: 8px; }
 .data-details { padding-top: 8px; color: var(--secondary); font-size: 12px; }
 .data-details summary:hover { color: var(--ink); }
-.index-method > dl { display: grid; gap: 12px; margin-block: 12px; }
-.index-method dl > div { border-inline-start: 1px solid var(--control-line); padding-inline-start: 12px; }
-.index-method dt { color: var(--ink); font-weight: 500; margin-bottom: 4px; }
-.index-method .benchmark-coverage { margin-block: 4px; }
+.index-method > p { margin-top: 4px; }
 .index-method > a { display: inline-block; margin-top: 4px; }
 .data-details a { text-decoration: underline; text-underline-offset: 3px; }
 .data-details a:hover { color: var(--ink); }

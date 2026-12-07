@@ -1,6 +1,6 @@
 """Publish a sourced GPU rental snapshot and observed history using public feeds."""
 
-import csv
+import gzip
 import json
 import math
 import os
@@ -10,8 +10,9 @@ import tempfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
 from http.client import HTTPException
-from io import BytesIO, StringIO
+from io import BytesIO
 from pathlib import Path
 from statistics import median
 from time import monotonic
@@ -20,19 +21,16 @@ from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 
 OUTPUT = Path(__file__).resolve().parents[1] / "public" / "data.json"
+ARCHIVE = OUTPUT.parents[1] / "archive"
 LICENSE = "https://creativecommons.org/licenses/by/4.0/"
 ECONOMY = "https://gpueconomy.com"
 RENTAL = "https://gpurentalprices.com"
 RENTAL_REPO = "https://github.com/adriannutiu/gpu-rental-prices"
-MITTAL = "https://github.com/rahilmittal1/gpu-price-history"
-PANEL = "https://raw.githubusercontent.com/rahilmittal1/gpu-price-history/main/data/rent/rent_panel_monthly.csv"
 SOURCES = {
     "gpu-economy": ("GPU Economy", ECONOMY + "/data", "Current quotes and daily observations collected by GPU Rates"),
     "gpu-economy-history": ("GPU Economy · observed", ECONOMY + "/history.json", "Weekly GPU medians and measured H100 index"),
-    "skypilot-history": ("GPU Economy · SkyPilot reconstruction", ECONOMY + "/methodology#second-hand-history", "Historical SkyPilot catalog observations compiled by GPU Economy"),
     "rental-prices": ("GPU Rental Prices", RENTAL + "/data", "Supplemental current quotes and daily observations collected by GPU Rates"),
     "rental-archive": ("GPU Rental Prices · archive", RENTAL_REPO + "/tree/main/data/snapshots", "Weekly sample of corrected, dated provider snapshots"),
-    "mittal-panel": ("R. Mittal · GPU price history", MITTAL, "Monthly observations from versioned cloud catalogs, provider price lists and archived pages"),
 }
 PROVIDER_ALIASES = {
     "oci": "oracle", "verda": "datacrunch", "ovh": "ovhcloud", "massedcompute": "massed",
@@ -258,96 +256,64 @@ def observe_quotes(quotes, day, cadence="daily"):
     return group_series(points)
 
 
-def monthly_series(records, cutoff):
-    monthly = defaultdict(list)
-    for entry in records:
-        month = entry.get("month", "")
-        day = day_string(month + "-01")
-        gpu, form = gpu_id(entry.get("gpu")), slug(entry.get("form_factor"))
-        market = entry.get("market")
-        provider = provider_id(entry.get("provider"))
-        value = positive_number(entry.get("min_usd_per_gpu_hour"))
-        if not day or month < cutoff or not all((gpu, provider, value)):
-            continue
-        if entry.get("in_index") != "True" or entry.get("observation_type") == "effective_date_backfill":
-            continue
-        if market not in {"on_demand", "spot", "community"}:
-            continue
-        if gpu == "h100" and form in {"pcie", "sxm", "nvl"}:
-            gpu = gpu + "-" + form
-        elif gpu == "h200" and form == "nvl":
-            gpu = "h200-nvl"
-        elif gpu in {"a100-40", "a100-80"} and form in {"pcie", "sxm"}:
-            gpu = "a100-" + form + "-" + gpu[-2:]
-        monthly[gpu, provider, market, day].append((value, positive_count(entry.get("n_quotes")) or 1))
-    points = defaultdict(list)
-    for (*key, day), values in monthly.items():
-        points[tuple(key)].append(make_point(
-            day, min(value for value, _ in values), sum(count for _, count in values),
-            "mittal-panel", "monthly",
-        ))
-    return group_series(points)
-
-
 def economy_history(snapshot):
     result = defaultdict(list)
     for model in snapshot["models"]:
         gpu = gpu_id(model.get("gpu_id"))
-        datasets = {item["source"]: item["weeks"] for item in model["series"]}
-        observed = datasets.get("gpueconomy", [])
-        crossover = min((row["week_start"] for row in observed), default="9999")
-        for rows, source, segment in (
-            (datasets.get("skypilot-catalog", []), "skypilot-history", "reconstructed"),
-            (observed, "gpu-economy-history", "observed"),
-        ):
-            for row in rows:
+        for item in model["series"]:
+            if item["source"] != "gpueconomy":
+                continue
+            for row in item["weeks"]:
                 day = day_string(row.get("week_start"))
                 value = positive_number(row.get("median_usd_per_gpu_hour"))
-                if gpu and day and value and (segment == "observed" or day < crossover):
-                    point = make_point(
-                        day, value, positive_count(row.get("providers")), source, "weekly", segment=segment,
-                    )
-                    low = positive_number(row.get("min_usd_per_gpu_hour"))
-                    link = https_url(row.get("min_source_url"))
-                    if low and link:
-                        point["lowestQuote"] = {
-                            "value": round(low, 6), "provider": provider_id(row.get("min_provider")), "url": link,
-                        }
-                    result[gpu, "", "on_demand"].append(point)
+                if not (gpu and day and value):
+                    continue
+                point = make_point(day, value, positive_count(row.get("providers")),
+                                   "gpu-economy-history", "weekly", segment="observed")
+                low = positive_number(row.get("min_usd_per_gpu_hour"))
+                link = https_url(row.get("min_source_url"))
+                if low and link:
+                    point["lowestQuote"] = {
+                        "value": round(low, 6), "provider": provider_id(row.get("min_provider")), "url": link,
+                    }
+                result[gpu, "", "on_demand"].append(point)
     if not result:
         raise ValueError("the history feed has no valid observations")
     return group_series(result)
 
 
 def build_index(snapshot):
-    observed = snapshot["series"]
-    crossover = min((row["week_start"] for row in observed), default="9999")
     points = []
-    for rows, source, segment in (
-        (snapshot["historical_series"]["points"], "skypilot-history", "reconstructed"),
-        (observed, "gpu-economy-history", "observed"),
-    ):
-        for row in rows:
-            day = day_string(row.get("week_start"))
-            price = positive_number(row.get("usd_per_gpu_hour"))
-            if day and price and (segment == "observed" or day < crossover):
-                details = {"segment": segment}
-                if row.get("vintage") == "provisional":
-                    details["provisional"] = True
-                points.append(make_point(day, price, positive_count(row.get("providers")), source, "weekly", **details))
+    for row in snapshot["series"]:
+        day = day_string(row.get("week_start"))
+        price = positive_number(row.get("usd_per_gpu_hour"))
+        if day and price:
+            details = {"segment": "observed"}
+            if row.get("vintage") == "provisional":
+                details["provisional"] = True
+            points.append(make_point(day, price, positive_count(row.get("providers")),
+                                     "gpu-economy-history", "weekly", **details))
     if not points:
         raise ValueError("the index feed has no valid observations")
     return {
         "label": "Global H100 SXM rental benchmark", "unit": "USD / GPU-hour",
-        "source": ECONOMY + "/price-index", "points": sorted(points, key=lambda point: point["date"]),
-        "method": (
-            "GPU Economy’s weekly USD benchmark for one NVIDIA H100 SXM GPU-hour. "
-            "The measured panel uses the median of eligible publicly listed provider-region rates. "
-            "It excludes spot, reserved and marketplace floors and can include fixed-rate community cloud and serverless. "
-            "Earlier weeks use the median of provider lows reconstructed from the SkyPilot catalog. "
-            "Provider coverage and weighting change at the boundary."
-        ),
+        "source": ECONOMY + "/price-index",
+        "points": sorted(points, key=lambda point: point["date"]),
+        "method": index_method(),
     }
+
+
+def index_method():
+    return (
+        "GPU Economy’s weekly USD benchmark for one NVIDIA H100 SXM GPU-hour. "
+        "The median uses eligible publicly listed provider-region rates. "
+        "It excludes spot, reserved and marketplace floors and can include fixed-rate community cloud and serverless."
+    )
+
+
+def measured_points(points):
+    return [point for point in points
+            if point.get("source") in SOURCES and point.get("segment") != "reconstructed"]
 
 
 def merge_series(*collections):
@@ -442,15 +408,6 @@ def historical_rental():
     return merge_series(*series), iso_utc(last)
 
 
-def historical_monthly(now):
-    cutoff = (now.date() - timedelta(days=365)).replace(day=1).isoformat()[:7]
-    panel = download([PANEL + "?download=1", PANEL], limit=23_000_000, timeout=110)
-    series = monthly_series(csv.DictReader(StringIO(panel.decode("utf-8-sig"))), cutoff)
-    if not series:
-        raise ValueError("the monthly panel has no valid observations")
-    return series, max(item["points"][-1]["date"] for item in series)
-
-
 def normalize_metadata(snapshot, kind):
     result = {}
     for row in snapshot.get(kind, []):
@@ -494,9 +451,7 @@ def metadata_for(previous, catalog, references, kind, quote_metadata):
 
 def source_record(identifier, checked, state="ok"):
     name, url, about = SOURCES[identifier]
-    if identifier == "mittal-panel":
-        credit = "Rahil Mittal, Reconstructing Cloud GPU Price Histories"
-    elif identifier.startswith("rental"):
+    if identifier.startswith("rental"):
         credit = "GPU Rental Prices"
     else:
         credit = "GPU Economy"
@@ -516,7 +471,7 @@ def freshness(checked, now):
     return "stale"
 
 
-def refresh(previous, now):
+def refresh(previous, now, *, archive_dir=None):
     previous_sources = {item["id"]: item for item in previous.get("sources", [])}
     tasks = {
         "prices": lambda: economy_data("prices", "prices", lambda snapshot: economy_quotes(snapshot, now)),
@@ -526,8 +481,6 @@ def refresh(previous, now):
         "index": lambda: economy_data("price-index", "series", build_index),
         "rental": lambda: rental_feed(now),
     }
-    if previous_sources.get("mittal-panel", {}).get("state") != "ok":
-        tasks["mittal-panel"] = lambda: historical_monthly(now)
     if previous_sources.get("rental-archive", {}).get("state") != "ok":
         tasks["rental-archive"] = historical_rental
     results = {}
@@ -540,11 +493,19 @@ def refresh(previous, now):
             except (KeyError, TypeError, ValueError, OSError, BadZipFile) as error:
                 print(f"{name}: {error}", file=sys.stderr)
 
+    if archive_dir is not None:
+        archive_observations(archive_dir, now, results)
+
     quote_feeds = {
         "gpu-economy": results.get("prices", (None, None)),
         "rental-prices": results.get("rental", (None, None)),
     }
-    index, index_checked = results.get("index", (previous.get("index"), None))
+    old_index = previous.get("index") or {}
+    index, index_checked = results.get("index", (old_index, None))
+    if index:
+        index_points = {point["date"]: point for point in measured_points(old_index.get("points", []))}
+        index_points.update((point["date"], point) for point in measured_points(index["points"]))
+        index = dict(index, method=index_method(), points=[index_points[day] for day in sorted(index_points)])
     history, history_checked = results.get("history", ([], None))
     source_rows = {}
     selected = {}
@@ -582,34 +543,34 @@ def refresh(previous, now):
             repeated[key] = quote
     quotes = list(repeated.values())
 
-    for source in ("gpu-economy-history", "skypilot-history"):
-        checked = index_checked or history_checked or previous_sources.get(source, {}).get("checked")
-        state = freshness(checked, now) if "index" in results and "history" in results else "stale"
-        source_rows[source] = source_record(source, checked, state)
-    backfill = []
-    for source in ("rental-archive", "mittal-panel"):
-        if source in results:
-            series, checked = results[source]
-            backfill.extend(series)
-            source_rows[source] = source_record(source, checked)
-        elif source in previous_sources:
-            source_rows[source] = previous_sources[source]
-        else:
-            source_rows[source] = source_record(source, None, "stale")
+    source = "gpu-economy-history"
+    checked = history_checked or index_checked or previous_sources.get(source, {}).get("checked")
+    state = freshness(checked, now) if "history" in results else "stale"
+    source_rows[source] = source_record(source, checked, state)
+    backfill, archive_checked = results.get("rental-archive", ([], None))
+    if archive_checked:
+        source_rows["rental-archive"] = source_record("rental-archive", archive_checked)
+    else:
+        source_rows["rental-archive"] = previous_sources.get("rental-archive") or source_record("rental-archive", None, "stale")
 
     if not quotes or not index or not any(results.get(key) for key in ("prices", "rental", "history", "index")):
         raise ValueError("no complete pricing snapshot is available; the existing output was kept")
+    existing = [dict(item, points=measured_points(item["points"])) for item in previous.get("series", [])]
+    previous_weekly = [
+        dict(item, points=[point for point in item["points"] if point["source"] == "gpu-economy-history"])
+        for item in existing if not item.get("provider") and item["market"] == "on_demand"
+    ]
     merged = merge_series(
-        previous.get("series", []), backfill, captured_history.get("rental-prices", []),
-        captured_history.get("gpu-economy", []), history,
+        backfill, existing, captured_history.get("rental-prices", []),
+        captured_history.get("gpu-economy", []), previous_weekly, history,
     )
     series = []
     for item in merged:
-        if not item.get("provider") and item["market"] == "on_demand":
-            official = [point for point in item["points"] if point["source"] in {"gpu-economy-history", "skypilot-history"}]
-            if official:
-                item["points"] = official
-        series.append(item)
+        official = [point for point in item["points"] if point["source"] == "gpu-economy-history"]
+        if official and not item.get("provider") and item["market"] == "on_demand":
+            item["points"] = official
+        if item["points"]:
+            series.append(item)
     all_gpus = {item["gpu"] for item in quotes}.union(item["gpu"] for item in series)
     all_providers = {item["provider"] for item in quotes}.union(item["provider"] for item in series if "provider" in item)
     mem = {quote["gpu"]: {"vramGB": quote["vramGB"]} for quote in quotes if "vramGB" in quote}
@@ -625,12 +586,44 @@ def refresh(previous, now):
         "series": series, "index": index, "sources": list(source_rows.values()),
         "notes": [
             "Prices are USD per GPU-hour. Node rates are divided by the required GPU count. Billing scope, minimum commitment and availability can vary.",
-            "Per-provider history shows the lowest publicly quoted rate in each market among the configurations observed. Monthly dates mark the observation month.",
+            "Per-provider history shows the lowest publicly quoted rate in each market among the configurations observed.",
             "Global on-demand model history uses GPU Economy’s median of provider lows. Other global market series summarize the median of current provider lows.",
-            "SkyPilot reconstruction and measured pricing use different source panels. Coverage varies by date, provider, model and market.",
+            "Coverage varies by date, provider, model and market. Gaps reflect missing observations.",
             "Older or unconfirmed quotes preserve the upstream verification date. Listed prices can change and may omit CPU, network, storage or taxes.",
         ],
     }
+
+
+def archive_observations(directory, now, results):
+    sources = {}
+    feeds = (
+        ("prices", "gpu-economy", "quotes"),
+        ("rental", "rental-prices", "quotes"),
+        ("history", "gpu-economy-history", "series"),
+        ("index", "gpu-economy-index", "index"),
+        ("rental-archive", "rental-archive", "series"),
+    )
+    for key, source, field in feeds:
+        if key in results:
+            observations, checked = results[key]
+            sources[source] = {"checked": checked, field: observations}
+    if not sources:
+        return
+    captured = now.astimezone(timezone.utc)
+    payload = {"capturedAt": captured.isoformat().replace("+00:00", "Z"), "sources": sources}
+    data = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    digest = sha256(data).hexdigest()
+    target = directory / captured.date().isoformat() / f"{captured:%H%M%S%fZ}-{digest}.json.gz"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent) as temporary:
+        temporary.write(gzip.compress(data, mtime=0))
+        temporary.flush()
+        os.chmod(temporary.name, 0o644)
+        try:
+            os.link(temporary.name, target)
+        except FileExistsError:
+            pass
+    print(f"Archived observations in {target.relative_to(directory.parent)}")
 
 
 def write_snapshot(path, payload):
@@ -653,7 +646,7 @@ def write_snapshot(path, payload):
 def main():
     try:
         previous = json.loads(OUTPUT.read_text("utf-8")) if OUTPUT.is_file() else {}
-        snapshot = refresh(previous, datetime.now(timezone.utc))
+        snapshot = refresh(previous, datetime.now(timezone.utc), archive_dir=ARCHIVE)
         changed = write_snapshot(OUTPUT, snapshot)
     except (KeyError, OSError, ValueError) as error:
         print(error, file=sys.stderr)

@@ -32,7 +32,7 @@ test('benchmark retains real weekly rates, source boundaries and gaps', () => {
   ])]);
   const points = models.get('h200');
   assert.deepEqual(points.map(({ date, value }) => [date, value]), [
-    ['2026-08-31', 1], ['2026-09-07', 2], ['2026-09-28', 2],
+    ['2026-09-07', 2], ['2026-09-28', 2],
   ]);
-  assert.deepEqual(segments(points).map(group => group.length), [1, 1, 1]);
+  assert.deepEqual(segments(points).map(group => group.length), [1, 1]);
 });

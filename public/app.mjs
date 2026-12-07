@@ -1,6 +1,6 @@
 import { copy } from './copy.mjs';
-import { DAY, benchmarkModels, filterQuotes, marketSort, publicURL, selectPoints } from './data-view.mjs?v=2';
-import { BENCHMARK_STYLE, LineChart, RECONSTRUCTION_STYLE, providerStyle } from './chart.mjs';
+import { DAY, benchmarkModels, filterQuotes, marketSort, publicURL, selectPoints } from './data-view.mjs?v=3';
+import { BENCHMARK_STYLE, LineChart, providerStyle } from './chart.mjs';
 
 const PAGE_SIZE = 18;
 const RANGES = [30, 90, 365, 0];
@@ -365,36 +365,12 @@ function legendItem(line) {
   return item;
 }
 
-function benchmarkLines(points) {
-  return [
-    { label: t('reconstructed'), points: points.filter(point => point.segment === 'reconstructed'), ...RECONSTRUCTION_STYLE },
-    { label: t('observed'), points: points.filter(point => point.segment === 'observed'), ...BENCHMARK_STYLE },
-  ].filter(line => line.points.length);
-}
-
-function renderBenchmarkSources(points) {
-  $('index-method').hidden = !points.length;
-  const rows = [
-    ['observed', 'benchmarkObserved', 'https://gpueconomy.com/methodology', 'sourceMethod'],
-    ['reconstructed', 'benchmarkReconstructed', 'https://github.com/skypilot-org/skypilot-catalog', 'catalogSource'],
-  ].map(([segment, description, url, link]) => {
-    const weeks = points.filter(point => point.segment === segment);
-    const detail = element('div');
-    detail.append(element('p', weeks.length ? t(description) : t('benchmarkNoArchive')));
-    if (weeks.length) {
-      detail.append(element('p', caption([{ points: weeks }]), 'benchmark-coverage'), sourceLink(url, t(link)));
-    }
-    return fact(t(segment), detail);
-  });
-  $('index-provenance').replaceChildren(...rows);
-}
-
 function renderIndex() {
   if (!snapshot) return;
   const history = benchmarks.get(benchmarkGPU) || [];
   const points = selectPoints(history, chartRanges.index, snapshot.updated);
-  const latest = selectPoints(history, 0, snapshot.updated).findLast(point => point.segment === 'observed');
-  const series = benchmarkLines(points);
+  const latest = selectPoints(history, 0, snapshot.updated).at(-1);
+  const series = points.length ? [{ label: t('observed'), points, ...BENCHMARK_STYLE }] : [];
   const unit = t('priceUnit');
   const label = benchmarkGPU ? `${t('indexHeading')} · ${gpuName(benchmarkGPU)}` : t('indexHeading');
 
@@ -413,7 +389,7 @@ function renderIndex() {
   $('index-caption').textContent = caption(series);
   charts.index.set(series, chartOptions(label, amount, t('noChart'), unit));
   setChartData('index', series, amount);
-  renderBenchmarkSources(history);
+  $('index-method').hidden = !history.length;
 }
 
 function renderHistory() {
@@ -453,7 +429,7 @@ function renderHistoryLines() {
   }));
   const weekly = historyChoice.market === 'on_demand' && benchmarks.get(historyChoice.gpu);
   if (weekly) {
-    series.unshift(...benchmarkLines(selectPoints(weekly, chartRanges.history, snapshot.updated)));
+    series.unshift({ label: t('benchmark'), points: selectPoints(weekly, chartRanges.history, snapshot.updated), ...BENCHMARK_STYLE });
   } else if (benchmark) {
     series.unshift({ label: t('benchmark'), points: linePoints(benchmark, 'history'), ...BENCHMARK_STYLE });
   }
@@ -497,8 +473,7 @@ function renderChartData(group) {
   for (const { point, label } of all) {
     const row = element('tr');
     const origin = element('td');
-    const url = point.source === 'skypilot-history' ? 'https://gpueconomy.com/methodology#second-hand-history'
-      : catalog.sources.get(point.source)?.url;
+    const url = catalog.sources.get(point.source)?.url;
     const credit = point.source ? sourceName(point.source) : '—';
     origin.append(sourceLink(url, credit) || credit);
     if (point.provisional) origin.append(` · ${t('provisional')}`);

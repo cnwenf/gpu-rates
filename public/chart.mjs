@@ -5,7 +5,6 @@ const AXIS = '#a1a1a6';
 const ACCENT = '#edb667';
 
 export const BENCHMARK_STYLE = { color: ACCENT, dash: [], fill: true };
-export const RECONSTRUCTION_STYLE = { color: '#aaa4a0', dash: [5, 4] };
 
 const PROVIDER_COLORS = ['#9ac0c9', '#bca9ce', '#a8ba91', '#cb9d8d', '#a6b3c8', '#bfaf87'];
 const PROVIDER_DASHES = [[5, 4], [2, 3], [8, 3, 2, 3], []];

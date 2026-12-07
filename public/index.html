@@ -8,8 +8,8 @@
   <title>GPU Rates · Cloud GPU rental prices</title>
   <link rel="canonical" href="https://cnwenf.github.io/gpu-rates/">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=2">
-  <script type="module" src="app.mjs?v=2"></script>
+  <link rel="stylesheet" href="style.css?v=3">
+  <script type="module" src="app.mjs?v=3"></script>
 </head>
 <body>
   <a class="skip-link" href="#compare" data-copy="skip">Skip to prices</a>
@@ -79,7 +79,7 @@
           <p class="chart-caption" data-copy="benchmarkMethod">For each week, take each provider’s lowest regional on-demand rate, then take the median across providers.</p>
           <details class="data-details index-method" id="index-method" hidden>
             <summary data-copy="benchmarkMethodology">Sources and calculation</summary>
-            <dl id="index-provenance"></dl>
+            <p data-copy="benchmarkObserved">GPU Economy collected published prices from providers’ pricing pages and APIs.</p>
             <p data-copy="benchmarkGaps">Coverage can change by week and source. Weeks with fewer than two providers or no data are left blank.</p>
             <a href="https://gpueconomy.com/data#history-json" target="_blank" rel="noopener noreferrer" data-copy="weeklyFile">Weekly data and fields</a>
           </details>
@@ -197,7 +197,7 @@
           <div id="history-legend" class="legend"></div>
           <div id="history-chart" class="plot plot-history"></div>
           <p id="history-caption" class="chart-caption history-caption" aria-live="polite"></p>
-          <p class="chart-caption" data-copy="providerMethod">Provider curves show the lowest observed listed rate across regions and configurations in each period. Monthly dates identify the observation month.</p>
+          <p class="chart-caption" data-copy="providerMethod">Provider curves show the lowest observed listed rate across regions and configurations in each period.</p>
           <details class="data-details" id="history-data" hidden>
             <summary data-copy="chartData">View chart data</summary>
             <div class="observations" tabindex="0" role="region" aria-label="Chart observations" data-aria="observations"></div>
@@ -224,7 +224,7 @@
       <p data-copy="quoteMethod">Quoted rates use USD per GPU-hour. Region, card count, availability and commitment affect the final rental cost.</p>
       <p data-copy="benchmarkMethod">Each week, take each provider’s lowest regional on-demand rate, then take the median across providers.</p>
       <p data-copy="historyMethod">Charts show published observations. Breaks mark missing periods or a change of source or cadence.</p>
-      <p data-copy="providerMethod">Provider curves show the lowest eligible listed rate per period across configurations and regions covered. Monthly dates identify the observation month.</p>
+      <p data-copy="providerMethod">Provider curves show the lowest eligible listed rate per period across configurations and regions covered.</p>
     </div>
     <div id="source-notes" class="method"></div>
     <div id="sources-content" class="sources-content"></div>

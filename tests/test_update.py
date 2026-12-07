@@ -1,11 +1,15 @@
+import gzip
+import json
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from scripts import update
 
 from scripts.update import (
-    build_index, corrected_rental_kind, economy_quotes, merge_series, monthly_series,
+    build_index, corrected_rental_kind, economy_quotes, merge_series,
     observe_quotes, rental_quotes, timestamp,
 )
 
@@ -36,7 +40,7 @@ class UpdateTests(unittest.TestCase):
             ('2026-12-03T10:00:00Z', 'unconfirmed', 'reserved_1y', 8, 31.92),
         )
 
-    def test_reconstructed_index_stops_before_measured_index_starts(self):
+    def test_index_uses_direct_observations_only(self):
         def row(day, price, providers=8):
             return {'week_start': day, 'usd_per_gpu_hour': price, 'providers': providers}
         data = {
@@ -45,7 +49,7 @@ class UpdateTests(unittest.TestCase):
         }
         self.assertEqual(
             [(p['date'], p['value'], p['segment']) for p in build_index(data)['points']],
-            [('2026-08-31', 5, 'reconstructed'), ('2026-09-07', 4, 'observed')],
+            [('2026-09-07', 4, 'observed')],
         )
 
     def test_weekly_gpu_history_keeps_the_published_cheapest_quote_reference(self):
@@ -55,7 +59,8 @@ class UpdateTests(unittest.TestCase):
             'min_usd_per_gpu_hour': 2, 'min_provider': 'aws', 'min_source_url': link,
         }
         series, = update.economy_history({'models': [{'gpu_id': 'h100-sxm', 'series': [
-            {'source': 'skypilot-catalog', 'weeks': [row]},
+            {'source': 'skypilot-catalog', 'weeks': [dict(row, week_start='2026-08-24')]},
+            {'source': 'gpueconomy', 'weeks': [row]},
         ]}]})
         point, = series['points']
         self.assertEqual(point['value'], 4)
@@ -74,23 +79,6 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(
             [(item['market'], item['points'][0]['value'], item['points'][0]['sample']) for item in points if 'provider' in item],
             [('on_demand', 4, 2), ('spot', 1, 1)],
-        )
-
-    def test_monthly_panel_keeps_h100_variants_separate_and_uses_real_observations(self):
-        base = {
-            'month': '2026-04', 'gpu': 'H100', 'form_factor': 'SXM', 'market': 'on_demand',
-            'provider': 'aws', 'region': 'us-east-1', 'min_usd_per_gpu_hour': '4',
-            'in_index': 'True', 'observation_type': 'catalog_snapshot', 'n_quotes': '2',
-        }
-        records = [
-            base, dict(base, form_factor='PCIe', min_usd_per_gpu_hour='2'),
-            dict(base, region='us-west-2', min_usd_per_gpu_hour='5', n_quotes='3'),
-            dict(base, region='us-east-2', observation_type='effective_date_backfill', min_usd_per_gpu_hour='1'),
-        ]
-        result = monthly_series(records, '2025-12')
-        self.assertEqual(
-            [(item['gpu'], item['points'][0]['value'], item['points'][0]['sample']) for item in result],
-            [('h100-pcie', 2, 2), ('h100-sxm', 4, 5)],
         )
 
     def test_rental_keeps_published_commitment_and_exact_node_size(self):
@@ -124,10 +112,17 @@ class UpdateTests(unittest.TestCase):
         }
         previous = {
             'updated': '2026-12-07T10:00:00Z', 'quotes': [previous_quote],
-            'index': {'label': 'H100', 'unit': 'USD / GPU-hour', 'points': []},
+            'index': {'label': 'H100', 'unit': 'USD / GPU-hour', 'points': [
+                {'date': '2026-08-31', 'value': 5, 'source': 'skypilot-history', 'segment': 'reconstructed'},
+                {'date': '2026-09-07', 'value': 4, 'source': 'gpu-economy-history', 'segment': 'observed'},
+            ]},
+            'series': [{'gpu': 'h100-sxm', 'provider': 'aws', 'market': 'on_demand', 'points': [
+                {'date': '2026-07-01', 'value': 5, 'source': 'mittal-panel'},
+                {'date': '2026-12-01', 'value': 3, 'source': 'rental-archive'},
+            ]}],
             'sources': [
                 {'id': 'gpu-economy', 'checked': '2026-12-07T10:00:00Z', 'state': 'ok'},
-                {'id': 'rental-archive', 'state': 'ok'}, {'id': 'mittal-panel', 'state': 'ok'},
+                {'id': 'rental-archive', 'state': 'ok'},
             ],
         }
         def inputs(name, _):
@@ -143,6 +138,29 @@ class UpdateTests(unittest.TestCase):
         cached = next(quote for quote in result['quotes'] if quote['provider'] == 'aws')
         self.assertEqual(cached['checked'], previous_quote['checked'])
         self.assertEqual(cached['status'], 'unconfirmed')
+        self.assertEqual([point['date'] for point in result['index']['points']], ['2026-09-07'])
+        self.assertEqual([point['date'] for line in result['series'] if line.get('provider') == 'aws'
+                          for point in line['points']], ['2026-12-01'])
+
+    def test_archive_keeps_separate_collections_and_survives_a_failed_refresh(self):
+        time = '2026-12-07T12:00:00Z'
+        quote = {'gpu': 'h100-sxm', 'provider': 'aws', 'market': 'on_demand', 'price': 3,
+                 'checked': time, 'status': 'live', 'dataset': 'rental-prices',
+                 'source': 'https://example.com/rates'}
+        with TemporaryDirectory() as directory:
+            archive = Path(directory)
+            with patch.object(update, 'economy_feed', side_effect=ValueError('offline')), \
+                patch.object(update, 'historical_rental', side_effect=ValueError('offline')), \
+                patch.object(update, 'rental_feed', return_value=([quote], time)):
+                with self.assertRaises(ValueError):
+                    update.refresh({}, TODAY, archive_dir=archive)
+            captured, = archive.glob('2026-12-07/*.json.gz')
+            original = captured.read_bytes()
+            update.archive_observations(archive, TODAY, {'rental': ([{'price': 2}], time)})
+            self.assertEqual(captured.read_bytes(), original)
+            self.assertEqual(len(list(archive.glob('2026-12-07/*.json.gz'))), 2)
+            with gzip.open(captured, 'rt') as handle:
+                self.assertEqual(json.load(handle)['sources']['rental-prices']['quotes'], [quote])
 
     def test_series_replaces_only_same_date_and_preserves_gaps(self):
         base = {'gpu': 'h100-sxm', 'provider': 'aws', 'market': 'on_demand'}

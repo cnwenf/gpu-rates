@@ -25,42 +25,46 @@ jobs:
           python3 -m unittest discover -s tests
           for module in public/*.mjs; do node --check "$module"; done
           node --test tests/*.test.mjs
-      - name: Refresh GPU quotes and history
+      - name: Collect and archive GPU prices
+        id: collect
         run: python3 scripts/update.py
       - name: Verify refreshed GPU benchmarks
+        id: validate
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
-          import { benchmarkModels, DAY } from './public/data-view.mjs';
+          import { benchmarkModels } from './public/data-view.mjs';
 
           const snapshot = JSON.parse(readFileSync('public/data.json', 'utf8'));
           const models = benchmarkModels(snapshot.series);
-          const core = ['h100-sxm', 'h200', 'b200', 'a100-80', 'l40s'];
-          for (const gpu of core) {
-            const points = models.get(gpu);
-            assert.ok(points, `Missing multi-provider benchmark for ${gpu}`);
-            assert.ok(points.some(point => point.segment === 'reconstructed'), `Missing historical source for ${gpu}`);
-            assert.ok(points.at(-1).time - points[0].time >= 330 * DAY, `Insufficient historical coverage for ${gpu}`);
-          }
-          for (const gpu of ['rtx-4090', 'rtx-5090', 'mi300x']) {
+          for (const gpu of ['h100-sxm', 'h200', 'b200', 'a100-80', 'l40s', 'rtx-4090', 'rtx-5090', 'mi300x']) {
             assert.ok(models.has(gpu), `Missing multi-provider benchmark for ${gpu}`);
           }
-          console.log(`${models.size} GPU benchmarks verified, including one-year coverage for ${core.length} models.`);
+          console.log(`${models.size} GPU benchmarks with directly collected weekly quotes.`);
           JS
-      - name: Fingerprint the refreshed snapshot
-        id: snapshot
-        run: echo "sha256=$(sha256sum public/data.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-      - name: Save the refreshed snapshot
+      - name: Save additions to the archive and validated snapshot
+        if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
+        env:
+          VALIDATED: ${{ steps.validate.outcome }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/data.json
+          if test -d archive; then
+            git add archive/
+            test -z "$(git diff --cached --name-only --diff-filter=DM -- archive/)"
+          fi
+          if test "$VALIDATED" = "success"; then
+            git add public/data.json
+          fi
           if ! git diff --cached --quiet; then
-            git commit -m "Update GPU rental snapshot"
+            git commit -m "Archive collected GPU prices"
             git pull --rebase origin main
             git push origin HEAD:main
           fi
+      - name: Fingerprint the refreshed snapshot
+        id: snapshot
+        run: echo "sha256=$(sha256sum public/data.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: public
@@ -90,7 +94,6 @@ jobs:
             if curl -fsSL --max-time 12 "$url" -o "$data_path" &&
                test "$(sha256sum "$data_path" | cut -d ' ' -f 1)" = "$SNAPSHOT_SHA256"; then
               python3 - "$data_path" <<'PY'
-          import datetime as dt
           import json
           import os
           import sys
@@ -101,12 +104,14 @@ jobs:
           if not quotes or not series or len(index) < 2:
               raise SystemExit("The live snapshot is missing current prices or history.")
           dates = sorted(point["date"] for point in index)
-          if (dt.date.fromisoformat(dates[-1]) - dt.date.fromisoformat(dates[0])).days < 330:
-              raise SystemExit("The live benchmark has lost its one-year history.")
+          sources = {"gpu-economy", "gpu-economy-history", "rental-prices", "rental-archive"}
+          points = index + [point for line in series for point in line["points"]]
+          if any(point["source"] not in sources or point.get("segment") == "reconstructed" for point in points):
+              raise SystemExit("The live snapshot contains unsupported historical data.")
           summary = [
               "The live GPU dataset matches this workflow's output.",
               f"{len(quotes):,} quotes, {len(series):,} history series, and {len(index):,} benchmark points.",
-              f"Benchmark coverage: {dates[0]} to {dates[-1]}.",
+              f"Directly collected H100 reference coverage: {dates[0]} to {dates[-1]}.",
           ]
           for source in data["sources"]:
               if source["state"] != "ok":
