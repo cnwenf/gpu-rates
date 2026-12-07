@@ -4,6 +4,7 @@ import { BENCHMARK_STYLE, LineChart, providerStyle } from './chart.mjs';
 
 const PAGE_SIZE = 18;
 const RANGES = [30, 90, 365, 0];
+const DEFAULT_GPU = 'b300';
 const $ = id => document.getElementById(id);
 const filters = { query: '', gpu: '', provider: '', market: '' };
 const sort = { field: null, direction: 1 };
@@ -16,7 +17,7 @@ let formatters;
 let snapshot;
 let catalog;
 let benchmarks = new Map();
-let benchmarkGPU = 'h100-sxm';
+let benchmarkGPU = DEFAULT_GPU;
 let selectedView = 'quotes';
 let quotePage = 1;
 let loadFailed = false;
@@ -205,8 +206,8 @@ function renderSnapshot() {
   renderQuoteFilters();
   const modelIDs = new Set([...snapshot.series.map(line => line.gpu), ...snapshot.quotes.map(row => row.gpu)]);
   if (!modelIDs.has(historyChoice.gpu)) {
-    historyChoice.gpu = [...modelIDs].find(id => /h100.sxm/i.test(id))
-      || snapshot.series[0]?.gpu || snapshot.quotes[0]?.gpu || '';
+    historyChoice.gpu = modelIDs.has(DEFAULT_GPU) ? DEFAULT_GPU
+      : snapshot.series[0]?.gpu || snapshot.quotes[0]?.gpu || '';
   }
   selectOptions($('history-gpu'), entityOptions(modelIDs, gpuName), historyChoice.gpu);
   selectOptions($('index-gpu'), [...benchmarks.keys()].map(id => [id, gpuName(id)]), benchmarkGPU);

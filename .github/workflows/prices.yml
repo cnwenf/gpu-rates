@@ -38,7 +38,7 @@ jobs:
 
           const snapshot = JSON.parse(readFileSync('public/data.json', 'utf8'));
           const models = benchmarkModels(snapshot.series);
-          for (const gpu of ['h100-sxm', 'h200', 'b200', 'a100-80', 'l40s', 'rtx-4090', 'rtx-5090', 'mi300x']) {
+          for (const gpu of ['b300', 'h100-sxm', 'h200', 'b200', 'a100-80', 'l40s', 'rtx-4090', 'rtx-5090', 'mi300x']) {
             assert.ok(models.has(gpu), `Missing multi-provider benchmark for ${gpu}`);
           }
           console.log(`${models.size} GPU benchmarks with directly collected weekly quotes.`);
