@@ -1,0 +1,103 @@
+name: Refresh GPU pricing and publish
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 20 * * *'
+
+concurrency:
+  group: gpu-rates-pages
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      sha256: ${{ steps.snapshot.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Verify data and interface logic
+        run: |
+          python3 -m unittest discover -s tests
+          for module in public/*.mjs; do node --check "$module"; done
+      - name: Refresh GPU quotes and history
+        run: python3 scripts/update.py
+      - name: Fingerprint the refreshed snapshot
+        id: snapshot
+        run: echo "sha256=$(sha256sum public/data.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Save the refreshed snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update GPU rental snapshot"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+
+  deploy:
+    needs: refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+      - name: Verify live quotes and history
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          SNAPSHOT_SHA256: ${{ needs.refresh.outputs.sha256 }}
+        run: |
+          data_path=$(mktemp)
+          trap 'rm -f "$data_path"' EXIT
+          for attempt in 1 2 3 4 5 6; do
+            url="${PAGE_URL%/}/data.json?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt"
+            if curl -fsSL --max-time 12 "$url" -o "$data_path" &&
+               test "$(sha256sum "$data_path" | cut -d ' ' -f 1)" = "$SNAPSHOT_SHA256"; then
+              python3 - "$data_path" <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              data = json.load(handle)
+          quotes, series, index = data["quotes"], data["series"], data["index"]["points"]
+          if not quotes or not series or len(index) < 2:
+              raise SystemExit("The live snapshot is missing current prices or history.")
+          dates = sorted(point["date"] for point in index)
+          if (dt.date.fromisoformat(dates[-1]) - dt.date.fromisoformat(dates[0])).days < 330:
+              raise SystemExit("The live benchmark has lost its one-year history.")
+          summary = [
+              "The live GPU dataset matches this workflow's output.",
+              f"{len(quotes):,} quotes, {len(series):,} history series, and {len(index):,} benchmark points.",
+              f"Benchmark coverage: {dates[0]} to {dates[-1]}.",
+          ]
+          for source in data["sources"]:
+              if source["state"] != "ok":
+                  message = f"{source['name']} carried forward or is unavailable."
+                  print(f"::warning::{message}")
+                  summary.append(message)
+          print("\n".join(summary))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n\n".join(summary) + "\n")
+          PY
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The live GPU dataset did not match this workflow's output."
+          exit 1
