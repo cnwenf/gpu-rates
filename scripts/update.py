@@ -29,7 +29,7 @@ PANEL = "https://raw.githubusercontent.com/rahilmittal1/gpu-price-history/main/d
 SOURCES = {
     "gpu-economy": ("GPU Economy", ECONOMY + "/data", "Current quotes and daily observations collected by GPU Rates"),
     "gpu-economy-history": ("GPU Economy · observed", ECONOMY + "/history.json", "Weekly GPU medians and measured H100 index"),
-    "skypilot-history": ("GPU Economy · SkyPilot reconstruction", ECONOMY + "/data#price-index-historycsv", "Historical SkyPilot catalog observations compiled by GPU Economy"),
+    "skypilot-history": ("GPU Economy · SkyPilot reconstruction", ECONOMY + "/methodology#second-hand-history", "Historical SkyPilot catalog observations compiled by GPU Economy"),
     "rental-prices": ("GPU Rental Prices", RENTAL + "/data", "Supplemental current quotes and daily observations collected by GPU Rates"),
     "rental-archive": ("GPU Rental Prices · archive", RENTAL_REPO + "/tree/main/data/snapshots", "Weekly sample of corrected, dated provider snapshots"),
     "mittal-panel": ("R. Mittal · GPU price history", MITTAL, "Monthly observations from versioned cloud catalogs, provider price lists and archived pages"),
@@ -304,9 +304,16 @@ def economy_history(snapshot):
                 day = day_string(row.get("week_start"))
                 value = positive_number(row.get("median_usd_per_gpu_hour"))
                 if gpu and day and value and (segment == "observed" or day < crossover):
-                    result[gpu, "", "on_demand"].append(make_point(
+                    point = make_point(
                         day, value, positive_count(row.get("providers")), source, "weekly", segment=segment,
-                    ))
+                    )
+                    low = positive_number(row.get("min_usd_per_gpu_hour"))
+                    link = https_url(row.get("min_source_url"))
+                    if low and link:
+                        point["lowestQuote"] = {
+                            "value": round(low, 6), "provider": provider_id(row.get("min_provider")), "url": link,
+                        }
+                    result[gpu, "", "on_demand"].append(point)
     if not result:
         raise ValueError("the history feed has no valid observations")
     return group_series(result)

@@ -24,8 +24,30 @@ jobs:
         run: |
           python3 -m unittest discover -s tests
           for module in public/*.mjs; do node --check "$module"; done
+          node --test tests/*.test.mjs
       - name: Refresh GPU quotes and history
         run: python3 scripts/update.py
+      - name: Verify refreshed GPU benchmarks
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { benchmarkModels, DAY } from './public/data-view.mjs';
+
+          const snapshot = JSON.parse(readFileSync('public/data.json', 'utf8'));
+          const models = benchmarkModels(snapshot.series);
+          const core = ['h100-sxm', 'h200', 'b200', 'a100-80', 'l40s'];
+          for (const gpu of core) {
+            const points = models.get(gpu);
+            assert.ok(points, `Missing multi-provider benchmark for ${gpu}`);
+            assert.ok(points.some(point => point.segment === 'reconstructed'), `Missing historical source for ${gpu}`);
+            assert.ok(points.at(-1).time - points[0].time >= 330 * DAY, `Insufficient historical coverage for ${gpu}`);
+          }
+          for (const gpu of ['rtx-4090', 'rtx-5090', 'mi300x']) {
+            assert.ok(models.has(gpu), `Missing multi-provider benchmark for ${gpu}`);
+          }
+          console.log(`${models.size} GPU benchmarks verified, including one-year coverage for ${core.length} models.`);
+          JS
       - name: Fingerprint the refreshed snapshot
         id: snapshot
         run: echo "sha256=$(sha256sum public/data.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"

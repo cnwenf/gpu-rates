@@ -1,5 +1,5 @@
 import { copy } from './copy.mjs';
-import { DAY, filterQuotes, marketSort, publicURL, selectPoints } from './data-view.mjs';
+import { DAY, benchmarkModels, filterQuotes, marketSort, publicURL, selectPoints } from './data-view.mjs?v=2';
 import { BENCHMARK_STYLE, LineChart, RECONSTRUCTION_STYLE, providerStyle } from './chart.mjs';
 
 const PAGE_SIZE = 18;
@@ -15,6 +15,8 @@ let messages = copy.en;
 let formatters;
 let snapshot;
 let catalog;
+let benchmarks = new Map();
+let benchmarkGPU = 'h100-sxm';
 let selectedView = 'quotes';
 let quotePage = 1;
 let loadFailed = false;
@@ -78,7 +80,6 @@ function updateFormatters() {
     percent: new Intl.NumberFormat(language, { style: 'percent', signDisplay: 'exceptZero', maximumFractionDigits: 1 }),
     price: new Intl.NumberFormat(language, currencyOptions()),
     smallPrice: new Intl.NumberFormat(language, currencyOptions(6)),
-    index: new Intl.NumberFormat(language, { maximumFractionDigits: 2 }),
     tick: new Intl.NumberFormat(language, { maximumFractionDigits: 6 }),
     date: new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'UTC' }),
     timestamp: new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }),
@@ -208,6 +209,8 @@ function renderSnapshot() {
       || snapshot.series[0]?.gpu || snapshot.quotes[0]?.gpu || '';
   }
   selectOptions($('history-gpu'), entityOptions(modelIDs, gpuName), historyChoice.gpu);
+  selectOptions($('index-gpu'), [...benchmarks.keys()].map(id => [id, gpuName(id)]), benchmarkGPU);
+  benchmarkGPU = $('index-gpu').value;
   renderQuotes();
   renderIndex();
   renderHistory();
@@ -219,9 +222,8 @@ function renderPending() {
   const message = t(loadFailed ? 'loadError' : 'loading');
   $('results').textContent = message;
   $('quote-rows').replaceChildren(emptyRow(message));
-  $('index-heading').textContent = t('indexFallback');
   for (const group of ['index', 'history']) {
-    charts[group].set([], chartOptions(t('indexFallback'), amount, message));
+    charts[group].set([], chartOptions(t('indexHeading'), amount, message));
   }
 }
 
@@ -363,26 +365,42 @@ function legendItem(line) {
   return item;
 }
 
+function benchmarkLines(points) {
+  return [
+    { label: t('reconstructed'), points: points.filter(point => point.segment === 'reconstructed'), ...RECONSTRUCTION_STYLE },
+    { label: t('observed'), points: points.filter(point => point.segment === 'observed'), ...BENCHMARK_STYLE },
+  ].filter(line => line.points.length);
+}
+
+function renderBenchmarkSources(points) {
+  $('index-method').hidden = !points.length;
+  const rows = [
+    ['observed', 'benchmarkObserved', 'https://gpueconomy.com/methodology', 'sourceMethod'],
+    ['reconstructed', 'benchmarkReconstructed', 'https://github.com/skypilot-org/skypilot-catalog', 'catalogSource'],
+  ].map(([segment, description, url, link]) => {
+    const weeks = points.filter(point => point.segment === segment);
+    const detail = element('div');
+    detail.append(element('p', weeks.length ? t(description) : t('benchmarkNoArchive')));
+    if (weeks.length) {
+      detail.append(element('p', caption([{ points: weeks }]), 'benchmark-coverage'), sourceLink(url, t(link)));
+    }
+    return fact(t(segment), detail);
+  });
+  $('index-provenance').replaceChildren(...rows);
+}
+
 function renderIndex() {
   if (!snapshot) return;
-  const index = snapshot.index || {};
-  const label = language === 'zh-Hans' && /H100 SXM.*benchmark/i.test(index.label)
-    ? index.labelZh || t('h100Index') : index.label || t('indexFallback');
-  const usd = /usd|\$|usd.*gpu/i.test(index.unit || '');
-  const unit = usd ? t('priceUnit') : index.unit || '';
-  const formatter = usd ? amount : value => formatters.index.format(value);
-  const points = linePoints(index, 'index');
-  const latest = points.at(-1);
-  const recon = points.filter(point => point.segment === 'reconstructed');
-  const observed = points.filter(point => point.segment !== 'reconstructed');
-  const series = [
-    { label: t('reconstructed'), points: recon, ...RECONSTRUCTION_STYLE },
-    { label: recon.length || observed.some(point => point.segment === 'observed') ? t('observed') : label, points: observed, ...BENCHMARK_STYLE },
-  ].filter(line => line.points.length);
+  const history = benchmarks.get(benchmarkGPU) || [];
+  const points = selectPoints(history, chartRanges.index, snapshot.updated);
+  const latest = selectPoints(history, 0, snapshot.updated).findLast(point => point.segment === 'observed');
+  const series = benchmarkLines(points);
+  const unit = t('priceUnit');
+  const label = benchmarkGPU ? `${t('indexHeading')} · ${gpuName(benchmarkGPU)}` : t('indexHeading');
 
-  $('index-heading').textContent = label;
-  $('index-value').textContent = latest ? formatter(latest.value) : '—';
-  $('index-unit').textContent = latest ? [unit, latest.provisional && t('provisional')].filter(Boolean).join(' · ') : '';
+  $('index-value').textContent = latest ? amount(latest.value) : '—';
+  $('index-unit').textContent = latest
+    ? `${unit} · ${t('benchmarkWeek', { date: dateLabel(latest.time), count: number(latest.sample) })}` : '';
   const earliestComparable = latest && points.find(point => point.source === latest.source && point.segment === latest.segment &&
     point.cadence === latest.cadence && point.time < latest.time && point.value > 0);
   $('index-change').hidden = !earliestComparable;
@@ -391,10 +409,11 @@ function renderIndex() {
     date: formatters.day.format(earliestComparable.time),
   });
 
-  $('index-legend').replaceChildren(...(points.some(point => point.segment) ? series.map(legendItem) : []));
+  $('index-legend').replaceChildren(...series.map(legendItem));
   $('index-caption').textContent = caption(series);
-  charts.index.set(series, chartOptions(label, formatter, t('noChart'), unit));
-  setChartData('index', series, formatter);
+  charts.index.set(series, chartOptions(label, amount, t('noChart'), unit));
+  setChartData('index', series, amount);
+  renderBenchmarkSources(history);
 }
 
 function renderHistory() {
@@ -432,7 +451,12 @@ function renderHistoryLines() {
   const series = selection.filter(line => line.provider && historyChoice.providers.has(line.provider)).map(line => ({
     label: providerName(line.provider), points: linePoints(line, 'history'), ...providerStyle(providerIDs.indexOf(line.provider)),
   }));
-  if (benchmark) series.unshift({ label: t('benchmark'), points: linePoints(benchmark, 'history'), ...BENCHMARK_STYLE });
+  const weekly = historyChoice.market === 'on_demand' && benchmarks.get(historyChoice.gpu);
+  if (weekly) {
+    series.unshift(...benchmarkLines(selectPoints(weekly, chartRanges.history, snapshot.updated)));
+  } else if (benchmark) {
+    series.unshift({ label: t('benchmark'), points: linePoints(benchmark, 'history'), ...BENCHMARK_STYLE });
+  }
   const model = gpuName(historyChoice.gpu);
   const label = model ? `${model} · ${marketName(historyChoice.market)}` : t('historyHeading');
   $('history-chart-heading').textContent = label;
@@ -460,7 +484,9 @@ function renderChartData(group) {
   const thead = element('thead');
   const tbody = element('tbody');
   const heading = element('tr');
-  for (const key of ['date', 'provider', 'price', 'cadence', 'samples', 'source']) {
+  const keys = ['date', 'chartSeries', 'price', 'cadence', group === 'index' ? 'providerSample' : 'samples', 'source'];
+  if (group === 'index') keys.push('lowestQuote');
+  for (const key of keys) {
     const th = element('th', t(key));
     th.scope = 'col';
     heading.append(th);
@@ -470,16 +496,27 @@ function renderChartData(group) {
     .sort((a, b) => b.point.time - a.point.time);
   for (const { point, label } of all) {
     const row = element('tr');
-    let origin = point.source ? sourceName(point.source) : '—';
-    if (point.provisional) origin += ` · ${t('provisional')}`;
+    const origin = element('td');
+    const url = point.source === 'skypilot-history' ? 'https://gpueconomy.com/methodology#second-hand-history'
+      : catalog.sources.get(point.source)?.url;
+    const credit = point.source ? sourceName(point.source) : '—';
+    origin.append(sourceLink(url, credit) || credit);
+    if (point.provisional) origin.append(` · ${t('provisional')}`);
     row.append(
       element('td', dateLabel(point.time)),
       element('td', label),
       element('td', data.formatter(point.value), 'observation-value'),
       element('td', t(point.cadence) || readable(point.cadence)),
       element('td', Number.isFinite(point.sample) ? number(point.sample) : '—'),
-      element('td', origin),
+      origin,
     );
+    if (group === 'index') {
+      const cell = element('td');
+      const lowest = point.lowestQuote;
+      const link = lowest && sourceLink(lowest.url, [providerName(lowest.provider), amount(lowest.value)].filter(Boolean).join(' · '));
+      cell.append(link || '—');
+      row.append(cell);
+    }
     tbody.append(row);
   }
   table.append(thead, tbody);
@@ -495,15 +532,6 @@ function fact(label, value) {
 }
 
 function renderSources() {
-  const index = snapshot.index || {};
-  const method = $('index-method');
-  method.replaceChildren();
-  const text = language === 'zh-Hans' && /H100 SXM.*benchmark/i.test(index.label)
-    ? index.methodZh || t('h100Method') : index.method;
-  if (text) method.append(document.createTextNode(`${text} `));
-  const link = sourceLink(index.source, t('benchmarkSource'));
-  if (link) method.append(link);
-
   const notes = language === 'zh-Hans' ? [] : snapshot.notes || [];
   $('source-notes').replaceChildren(...notes.map(note => element('p', note)));
 
@@ -688,6 +716,10 @@ function bindControls() {
     }
   });
 
+  $('index-gpu').addEventListener('change', (event) => {
+    benchmarkGPU = event.target.value;
+    renderIndex();
+  });
   $('history-gpu').addEventListener('change', (event) => setView('history', { gpu: event.target.value }));
   $('history-market').addEventListener('change', (event) => {
     historyChoice.market = event.target.value;
@@ -752,6 +784,7 @@ async function load() {
     }
     data.quotes = data.quotes.filter(quote => quote && quote.gpu && quote.provider && quote.market && Number.isFinite(quote.price) && quote.price >= 0);
     catalog = catalogFrom(data);
+    benchmarks = benchmarkModels(data.series);
     snapshot = data;
     renderSnapshot();
     loadFailed = false;

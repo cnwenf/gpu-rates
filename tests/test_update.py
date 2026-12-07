@@ -48,6 +48,19 @@ class UpdateTests(unittest.TestCase):
             [('2026-08-31', 5, 'reconstructed'), ('2026-09-07', 4, 'observed')],
         )
 
+    def test_weekly_gpu_history_keeps_the_published_cheapest_quote_reference(self):
+        link = 'https://github.com/skypilot-org/skypilot-catalog/blob/a123/catalog.csv'
+        row = {
+            'week_start': '2026-08-31', 'providers': 4, 'median_usd_per_gpu_hour': 4,
+            'min_usd_per_gpu_hour': 2, 'min_provider': 'aws', 'min_source_url': link,
+        }
+        series, = update.economy_history({'models': [{'gpu_id': 'h100-sxm', 'series': [
+            {'source': 'skypilot-catalog', 'weeks': [row]},
+        ]}]})
+        point, = series['points']
+        self.assertEqual(point['value'], 4)
+        self.assertEqual(point['lowestQuote'], {'value': 2, 'provider': 'aws', 'url': link})
+
     def test_historical_points_do_not_reuse_stale_offers_or_fill_days(self):
         base = {
             'gpu': 'h100-sxm', 'provider': 'aws', 'market': 'on_demand', 'status': 'live',

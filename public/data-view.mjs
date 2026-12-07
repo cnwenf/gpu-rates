@@ -4,6 +4,14 @@ const CADENCE_DAYS = { daily: 1, weekly: 7, monthly: 31, irregular: 0 };
 
 export const MARKET_ORDER = ['on_demand', 'spot', 'community', 'shared', 'reserved', 'reserved_1y', 'reserved_3y', 'serverless'];
 
+const POPULAR_BENCHMARKS = [
+  'h100-sxm', 'h200', 'b200', 'b300', 'a100-80', 'l40s', 'rtx-4090', 'rtx-5090', 'mi300x',
+];
+const BENCHMARK_SOURCES = {
+  observed: 'gpu-economy-history',
+  reconstructed: 'skypilot-history',
+};
+
 export function publicURL(value) {
   if (typeof value !== 'string') return '';
   try {
@@ -27,6 +35,24 @@ export function selectPoints(points, days, snapshot) {
     if (time >= start && time <= end) observations.set(time, { ...point, time });
   }
   return [...observations.values()].sort((first, second) => first.time - second.time);
+}
+
+export function benchmarkModels(series) {
+  const models = new Map();
+  for (const line of series) {
+    if (line.provider || line.market !== 'on_demand') continue;
+    const points = selectPoints(line.points.filter(point =>
+      point.cadence === 'weekly' && point.sample >= 2 && point.value > 0 &&
+      BENCHMARK_SOURCES[point.segment] === point.source), 0);
+    if (points.filter(point => point.segment === 'observed').length >= 2) {
+      models.set(line.gpu, points);
+    }
+  }
+  const priority = id => {
+    const index = POPULAR_BENCHMARKS.indexOf(id);
+    return index < 0 ? POPULAR_BENCHMARKS.length : index;
+  };
+  return new Map([...models].sort(([a], [b]) => priority(a) - priority(b) || a.localeCompare(b)));
 }
 
 export function segments(points, cadenceDays = 1) {
