@@ -41,7 +41,13 @@ jobs:
           for (const gpu of ['b300', 'h100-sxm', 'h200', 'b200', 'a100-80', 'l40s', 'rtx-4090', 'rtx-5090', 'mi300x']) {
             assert.ok(models.has(gpu), `Missing multi-provider benchmark for ${gpu}`);
           }
-          console.log(`${models.size} GPU benchmarks with directly collected weekly quotes.`);
+          const latest = models.get('b300').at(-1);
+          assert.equal(latest.cadence, 'daily', 'B300 benchmark has no daily observations');
+          const today = new Date().toISOString().slice(0, 10);
+          if (latest.date < today) {
+            console.log(`::warning::B300 benchmark has no observed point for ${today} UTC. Latest: ${latest.date}.`);
+          }
+          console.log(`${models.size} GPU benchmarks. Latest B300: ${latest.date} UTC, ${latest.sample} providers.`);
           JS
       - name: Save additions to the archive and validated snapshot
         if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}

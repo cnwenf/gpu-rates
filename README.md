@@ -2,14 +2,14 @@
 
 [Open the GPU rental dashboard](https://cnwenf.github.io/gpu-rates/)
 
-Compare public cloud GPU rental prices per GPU-hour. Filter current offers by GPU, provider, region, and billing market. Select a GPU in the global benchmark to track weekly listed rates, or compare individual providers in the history view.
+Compare public cloud GPU rental prices per GPU-hour. Filter current offers by GPU, provider, region, and billing market. Select a GPU in the global benchmark to track daily listed rates, or compare individual providers in the history view.
 
 ## Reading the prices
 
 - Rates are displayed in USD per GPU-hour. A multi-GPU instance may have a minimum quantity and include CPU, memory, or networking in the listed price.
 - On-demand prices, spot or preemptible prices, marketplace capacity, and other billing markets are identified separately.
-- Global benchmarks use [GPU Economy’s weekly per-model file](https://gpueconomy.com/data#history-json). Each point is the median of the cheapest listed regional on-demand rate per provider. The dashboard shows weeks with at least two providers and includes GPUs with at least two weeks of collected quotes.
-- The benchmark uses published provider quotes collected by GPU Economy. Source coverage can change over time. Missing weeks remain gaps. The chart data table shows each week’s provider count, data source, and, where available, a link to the lowest reported quote. The separate [H100 SXM Price Index](https://gpueconomy.com/price-index) uses its own panel rules.
+- The daily global benchmark is the median of each provider’s lowest observed on-demand quote on the same UTC date. It uses [GPU Economy](https://gpueconomy.com/data) and [GPU Rental Prices](https://gpurentalprices.com/data) and requires at least two providers. Earlier points for each GPU come from [GPU Economy’s weekly per-model file](https://gpueconomy.com/data#history-json).
+- Source coverage can change over time. Missing dates remain gaps. The chart data table shows provider counts, data sources, and the lowest quote link when available. The separate [H100 SXM Price Index](https://gpueconomy.com/price-index) uses its own panel rules.
 - Provider curves use the lowest observed offer for the selected period and billing market. Check the source link for current rental terms and capacity.
 
 ## Data sources
@@ -23,7 +23,7 @@ The dashboard links to each data publication and to original provider pricing wh
 
 [GitHub Actions](https://github.com/cnwenf/gpu-rates/actions/workflows/prices.yml) collects data every day at **20:43 UTC**, commits the observations and dashboard snapshot to Git, publishes to GitHub Pages, and verifies the hosted file. The workflow can also run on demand.
 
-Each collection saves a compressed JSON file under [archive/](archive/) using its UTC date and time. Files include source timestamps, normalized quotes before dashboard filtering or deduplication, and observed histories returned by the feeds. Merging each refresh keeps previously observed chart points when an upstream feed omits them. Running the updater locally writes to the same directory. Archive files stay in the repository and can be downloaded with `git pull`.
+Each collection saves a compressed JSON file under [archive/](archive/) using its UTC date and time. Files include source timestamps, normalized quotes before dashboard filtering or deduplication, and observed histories returned by the feeds. When the previous UTC day is missing from GPU Rental Prices history, the updater checks its dated archive. Merging each refresh keeps previously observed chart points when an upstream feed omits them. Archive files stay in the repository and can be downloaded with `git pull`.
 
 ```sh
 python3 scripts/update.py

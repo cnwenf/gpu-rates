@@ -133,7 +133,8 @@ class UpdateTests(unittest.TestCase):
                   'checked': '2026-12-07T10:00:00Z', 'status': 'live', 'dataset': 'rental-prices',
                   'source': 'https://example.net/rates'}
         with patch.object(update, 'economy_feed', side_effect=inputs), \
-            patch.object(update, 'rental_feed', return_value=([rental], '2026-12-07T10:00:00Z')):
+            patch.object(update, 'rental_feed', return_value=([rental], '2026-12-07T10:00:00Z')), \
+            patch.object(update, 'rental_archive_day', side_effect=ValueError('fixture archive unavailable')):
             result = update.refresh(previous, TODAY)
         cached = next(quote for quote in result['quotes'] if quote['provider'] == 'aws')
         self.assertEqual(cached['checked'], previous_quote['checked'])
@@ -168,6 +169,33 @@ class UpdateTests(unittest.TestCase):
         new = dict(base, points=[{'date': '2026-03-01', 'value': 5}])
         merged, = merge_series([old], [new])
         self.assertEqual(merged['points'], [{'date': '2026-01-01', 'value': 3}, {'date': '2026-03-01', 'value': 5}])
+
+    def test_refresh_recovers_a_missed_daily_snapshot_and_keeps_its_observation_date(self):
+        today = '2026-12-07T10:00:00Z'
+        yesterday = '2026-12-06T10:00:00Z'
+        b300 = {
+            'gpu': 'b300', 'provider': 'runpod', 'market': 'on_demand', 'status': 'live',
+            'dataset': 'rental-prices', 'price': 10, 'source': 'https://example.com/rates',
+        }
+        previous = {
+            'updated': '2026-12-05T10:00:00Z',
+            'index': {'points': [{'date': '2026-11-30', 'value': 4, 'source': 'gpu-economy-history'}]},
+            'sources': [{'id': 'rental-archive', 'state': 'ok'}],
+        }
+        with patch.object(update, 'economy_feed', side_effect=ValueError('fixture feed unavailable')), \
+            patch.object(update, 'rental_feed', return_value=([dict(b300, checked=today)], today)), \
+            patch.object(update, 'rental_archive_day',
+                         return_value=([dict(b300, checked=yesterday)], yesterday)) as archive:
+            result = update.refresh(previous, TODAY)
+            archive.assert_called_once_with('2026-12-06', TODAY)
+            archive.reset_mock()
+            update.refresh(result, TODAY)
+            archive.assert_not_called()
+        line = next(item for item in result['series'] if item.get('provider') == 'runpod')
+        self.assertEqual([(point['date'], point['cadence']) for point in line['points']], [
+            ('2026-12-06', 'daily'), ('2026-12-07', 'daily'),
+        ])
+        self.assertEqual(result['updated'], today)
 
 
 if __name__ == '__main__':

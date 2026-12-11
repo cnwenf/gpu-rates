@@ -32,15 +32,54 @@ export function selectPoints(points, days, snapshot) {
   return [...observations.values()].sort((first, second) => first.time - second.time);
 }
 
-export function benchmarkModels(series) {
+function dailyBenchmarks(series) {
+  const byModel = new Map();
+  for (const line of series) {
+    if (!line.provider || line.market !== 'on_demand') continue;
+    for (const point of line.points) {
+      if (point.cadence !== 'daily' || point.segment === 'reconstructed' ||
+          !['gpu-economy', 'rental-prices'].includes(point.source) ||
+          !Number.isFinite(point.value) || point.value <= 0) continue;
+      if (!byModel.has(line.gpu)) byModel.set(line.gpu, new Map());
+      const days = byModel.get(line.gpu);
+      if (!days.has(point.date)) days.set(point.date, new Map());
+      const providers = days.get(point.date);
+      const previous = providers.get(line.provider);
+      if (!previous || point.value < previous.value) providers.set(line.provider, point);
+    }
+  }
   const models = new Map();
+  for (const [gpu, days] of byModel) {
+    const points = [];
+    for (const [date, providers] of days) {
+      if (providers.size < 2) continue;
+      // 每家平台在同一 UTC 日只贡献一个最低按需价，避免多地区平台放大权重。
+      const quotes = [...providers.values()].sort((a, b) => a.value - b.value);
+      const lower = quotes[Math.floor((quotes.length - 1) / 2)].value;
+      const upper = quotes[Math.floor(quotes.length / 2)].value;
+      points.push({
+        date, value: Number(((lower + upper) / 2).toFixed(6)), sample: quotes.length,
+        cadence: 'daily', segment: 'observed', sources: [...new Set(quotes.map(quote => quote.source))].sort(),
+      });
+    }
+    const daily = selectPoints(points, 0);
+    if (daily.length) models.set(gpu, daily);
+  }
+  return models;
+}
+
+export function benchmarkModels(series) {
+  const models = dailyBenchmarks(series);
   for (const line of series) {
     if (line.provider || line.market !== 'on_demand') continue;
-    const points = selectPoints(line.points.filter(point =>
+    const daily = models.get(line.gpu) || [];
+    // 从真实日度数据开始的日期切换口径，周度数据只用于此前的历史。
+    const weekly = selectPoints(line.points.filter(point =>
       point.cadence === 'weekly' && point.sample >= 2 && point.value > 0 &&
-      point.segment === 'observed' && point.source === 'gpu-economy-history'), 0);
-    if (points.length >= 2) {
-      models.set(line.gpu, points);
+      point.segment === 'observed' && point.source === 'gpu-economy-history' &&
+      (!daily.length || point.date < daily[0].date)), 0);
+    if (daily.length || weekly.length >= 2) {
+      models.set(line.gpu, [...weekly, ...daily]);
     }
   }
   const priority = id => {

@@ -1,5 +1,5 @@
-import { copy } from './copy.mjs';
-import { DAY, benchmarkModels, filterQuotes, marketSort, publicURL, selectPoints } from './data-view.mjs?v=3';
+import { copy } from './copy.mjs?v=2';
+import { DAY, benchmarkModels, filterQuotes, marketSort, publicURL, selectPoints } from './data-view.mjs?v=4';
 import { BENCHMARK_STYLE, LineChart, providerStyle } from './chart.mjs';
 
 const PAGE_SIZE = 18;
@@ -377,9 +377,13 @@ function renderIndex() {
 
   $('index-value').textContent = latest ? amount(latest.value) : '—';
   $('index-unit').textContent = latest
-    ? `${unit} · ${t('benchmarkWeek', { date: dateLabel(latest.time), count: number(latest.sample) })}` : '';
+    ? `${unit} · ${t(latest.cadence === 'daily' ? 'benchmarkDay' : 'benchmarkWeek', {
+      date: dateLabel(latest.time), count: number(latest.sample),
+    })}` : '';
+  // 日度来源覆盖变化时，避免把样本切换显示成价格涨跌。
   const earliestComparable = latest && points.find(point => point.source === latest.source && point.segment === latest.segment &&
-    point.cadence === latest.cadence && point.time < latest.time && point.value > 0);
+    point.cadence === latest.cadence && point.sources?.join() === latest.sources?.join() &&
+    point.time < latest.time && point.value > 0);
   $('index-change').hidden = !earliestComparable;
   if (earliestComparable) $('index-change').textContent = t('vsDate', {
     delta: formatters.percent.format(latest.value / earliestComparable.value - 1),
@@ -428,9 +432,9 @@ function renderHistoryLines() {
   const series = selection.filter(line => line.provider && historyChoice.providers.has(line.provider)).map(line => ({
     label: providerName(line.provider), points: linePoints(line, 'history'), ...providerStyle(providerIDs.indexOf(line.provider)),
   }));
-  const weekly = historyChoice.market === 'on_demand' && benchmarks.get(historyChoice.gpu);
-  if (weekly) {
-    series.unshift({ label: t('benchmark'), points: selectPoints(weekly, chartRanges.history, snapshot.updated), ...BENCHMARK_STYLE });
+  const observed = historyChoice.market === 'on_demand' && benchmarks.get(historyChoice.gpu);
+  if (observed) {
+    series.unshift({ label: t('benchmark'), points: selectPoints(observed, chartRanges.history, snapshot.updated), ...BENCHMARK_STYLE });
   } else if (benchmark) {
     series.unshift({ label: t('benchmark'), points: linePoints(benchmark, 'history'), ...BENCHMARK_STYLE });
   }
@@ -474,9 +478,13 @@ function renderChartData(group) {
   for (const { point, label } of all) {
     const row = element('tr');
     const origin = element('td');
-    const url = catalog.sources.get(point.source)?.url;
-    const credit = point.source ? sourceName(point.source) : '—';
-    origin.append(sourceLink(url, credit) || credit);
+    const sources = point.sources || (point.source ? [point.source] : []);
+    if (!sources.length) origin.append('—');
+    sources.forEach((source, index) => {
+      if (index) origin.append(' · ');
+      const credit = sourceName(source);
+      origin.append(sourceLink(catalog.sources.get(source)?.url, credit) || credit);
+    });
     if (point.provisional) origin.append(` · ${t('provisional')}`);
     row.append(
       element('td', dateLabel(point.time)),

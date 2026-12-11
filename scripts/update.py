@@ -382,6 +382,14 @@ def rental_feed(now):
     return quotes, snapshot["generated_at"]
 
 
+def rental_archive_day(day, now):
+    url = f"https://raw.githubusercontent.com/adriannutiu/gpu-rental-prices/main/data/snapshots/{day}.json"
+    snapshot = json_feed([url])
+    if snapshot["date"] != day:
+        raise ValueError(f"GPU Rental Prices archive did not return {day}")
+    return rental_quotes(snapshot, rental_errata(), now), snapshot["generated_at"]
+
+
 def historical_rental():
     archive_url = "https://codeload.github.com/adriannutiu/gpu-rental-prices/zip/refs/heads/main"
     payload = download([archive_url], limit=12_000_000)
@@ -483,6 +491,13 @@ def refresh(previous, now, *, archive_dir=None):
     }
     if previous_sources.get("rental-archive", {}).get("state") != "ok":
         tasks["rental-archive"] = historical_rental
+    # 上游 latest 可能跳过某天，按原始日期补采前一个 UTC 日，避免用今天的价格填昨天。
+    yesterday = (now.astimezone(timezone.utc).date() - timedelta(days=1)).isoformat()
+    if previous and not any(
+        point["date"] == yesterday and point.get("cadence") == "daily" and point["source"] == "rental-prices"
+        for line in previous.get("series", []) if line.get("provider") for point in line["points"]
+    ):
+        tasks["rental-gap"] = lambda: rental_archive_day(yesterday, now)
     results = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
         jobs = {pool.submit(task): name for name, task in tasks.items()}
@@ -560,8 +575,9 @@ def refresh(previous, now, *, archive_dir=None):
         dict(item, points=[point for point in item["points"] if point["source"] == "gpu-economy-history"])
         for item in existing if not item.get("provider") and item["market"] == "on_demand"
     ]
+    missed_quotes, _ = results.get("rental-gap", ([], None))
     merged = merge_series(
-        backfill, existing, captured_history.get("rental-prices", []),
+        backfill, observe_quotes(missed_quotes, yesterday), existing, captured_history.get("rental-prices", []),
         captured_history.get("gpu-economy", []), previous_weekly, history,
     )
     series = []
@@ -587,7 +603,7 @@ def refresh(previous, now, *, archive_dir=None):
         "notes": [
             "Prices are USD per GPU-hour. Node rates are divided by the required GPU count. Billing scope, minimum commitment and availability can vary.",
             "Per-provider history shows the lowest publicly quoted rate in each market among the configurations observed.",
-            "Global on-demand model history uses GPU Economy’s median of provider lows. Other global market series summarize the median of current provider lows.",
+            "The daily global on-demand benchmark uses the median of observed provider lows. Earlier weekly medians come from GPU Economy.",
             "Coverage varies by date, provider, model and market. Gaps reflect missing observations.",
             "Older or unconfirmed quotes preserve the upstream verification date. Listed prices can change and may omit CPU, network, storage or taxes.",
         ],
@@ -599,6 +615,7 @@ def archive_observations(directory, now, results):
     feeds = (
         ("prices", "gpu-economy", "quotes"),
         ("rental", "rental-prices", "quotes"),
+        ("rental-gap", "rental-prices-backfill", "quotes"),
         ("history", "gpu-economy-history", "series"),
         ("index", "gpu-economy-index", "index"),
         ("rental-archive", "rental-archive", "series"),
