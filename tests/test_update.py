@@ -197,6 +197,44 @@ class UpdateTests(unittest.TestCase):
         ])
         self.assertEqual(result['updated'], today)
 
+    def test_benchmark_freezes_provider_and_source_and_requires_full_daily_coverage(self):
+        start = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+
+        def collect(archive, day, rental, economy):
+            now = start.replace(day=day)
+            checked = update.iso_utc(now)
+
+            def rows(prices):
+                return [
+                    {'gpu': 'b300', 'provider': provider, 'market': 'on_demand',
+                     'status': 'live', 'price': price, 'checked': checked,
+                     'source': 'https://example.com/rates'}
+                    for provider, price in prices
+                ]
+
+            update.archive_observations(archive, now, {
+                'rental': (rows(rental), checked), 'prices': (rows(economy), checked),
+            })
+            return now
+
+        with TemporaryDirectory() as directory:
+            archive = Path(directory) / 'archive'
+            collect(archive, 1, [('a', 5), ('a', 8), ('b', 9), ('c', 1)], [])
+            collect(archive, 2, [('a', 5), ('b', 9)], [])
+            now = collect(archive, 3, [('a', 5), ('b', 9), ('d', 30)], [])
+            first = update.update_benchmarks({}, archive, now)
+            collect(archive, 4, [('a', 5), ('d', 30)], [('b', 100), ('a', 100)])
+            now = collect(archive, 5, [('a', 5), ('b', 11), ('d', 30)], [])
+            panel = update.update_benchmarks(first, archive, now)['b300']
+
+        self.assertEqual(panel['source'], 'rental-prices')
+        self.assertEqual(panel['providers'], ['a', 'b'])
+        self.assertEqual(
+            [(point['date'], point['value'], point['sample']) for point in panel['points']],
+            [('2026-12-01', 7, 2), ('2026-12-02', 7, 2), ('2026-12-03', 7, 2), ('2026-12-05', 8, 2)],
+        )
+        self.assertEqual(panel['points'][0]['lowestQuote']['provider'], 'a')
+
 
 if __name__ == '__main__':
     unittest.main()

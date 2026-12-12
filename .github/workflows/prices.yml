@@ -37,9 +37,13 @@ jobs:
           import { benchmarkModels } from './public/data-view.mjs';
 
           const snapshot = JSON.parse(readFileSync('public/data.json', 'utf8'));
-          const models = benchmarkModels(snapshot.series);
+          const models = benchmarkModels(snapshot.series, snapshot.dailyBenchmarks);
           for (const gpu of ['b300', 'h100-sxm', 'h200', 'b200', 'a100-80', 'l40s', 'rtx-4090', 'rtx-5090', 'mi300x']) {
             assert.ok(models.has(gpu), `Missing multi-provider benchmark for ${gpu}`);
+          }
+          for (const [gpu, panel] of Object.entries(snapshot.dailyBenchmarks)) {
+            assert.ok(new Set(panel.providers).size === panel.providers.length && panel.providers.length >= 2, gpu);
+            assert.ok(panel.points.every(point => point.sample === panel.providers.length && point.source === panel.source), gpu);
           }
           const latest = models.get('b300').at(-1);
           assert.equal(latest.cadence, 'daily', 'B300 benchmark has no daily observations');
@@ -111,12 +115,14 @@ jobs:
               raise SystemExit("The live snapshot is missing current prices or history.")
           dates = sorted(point["date"] for point in index)
           sources = {"gpu-economy", "gpu-economy-history", "rental-prices", "rental-archive"}
+          panels = data["dailyBenchmarks"]
           points = index + [point for line in series for point in line["points"]]
+          points += [point for panel in panels.values() for point in panel["points"]]
           if any(point["source"] not in sources or point.get("segment") == "reconstructed" for point in points):
               raise SystemExit("The live snapshot contains unsupported historical data.")
           summary = [
               "The live GPU dataset matches this workflow's output.",
-              f"{len(quotes):,} quotes, {len(series):,} history series, and {len(index):,} benchmark points.",
+              f"{len(quotes):,} quotes, {len(series):,} history series, and {len(panels):,} fixed daily benchmarks.",
               f"Directly collected H100 reference coverage: {dates[0]} to {dates[-1]}.",
           ]
           for source in data["sources"]:

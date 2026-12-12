@@ -26,6 +26,12 @@ LICENSE = "https://creativecommons.org/licenses/by/4.0/"
 ECONOMY = "https://gpueconomy.com"
 RENTAL = "https://gpurentalprices.com"
 RENTAL_REPO = "https://github.com/adriannutiu/gpu-rental-prices"
+PANEL_SEED_DAYS = 14
+BENCHMARK_SOURCES = {
+    "gpu-economy": "gpu-economy",
+    "rental-prices": "rental-prices",
+    "rental-prices-backfill": "rental-prices",
+}
 SOURCES = {
     "gpu-economy": ("GPU Economy", ECONOMY + "/data", "Current quotes and daily observations collected by GPU Rates"),
     "gpu-economy-history": ("GPU Economy · observed", ECONOMY + "/history.json", "Weekly GPU medians and measured H100 index"),
@@ -237,11 +243,15 @@ def group_series(groups):
     return result
 
 
+def verified_quotes(quotes, day):
+    for quote in quotes:
+        if quote["status"] == "live" and quote["checked"][:10] == day and quote.get("availability") != "out-of-stock":
+            yield quote
+
+
 def observe_quotes(quotes, day, cadence="daily"):
     groups = defaultdict(list)
-    for quote in quotes:
-        if quote["status"] != "live" or quote["checked"][:10] != day or quote.get("availability") == "out-of-stock":
-            continue
+    for quote in verified_quotes(quotes, day):
         groups[series_key(quote)].append(quote)
     points = defaultdict(list)
     for key, rows in groups.items():
@@ -385,9 +395,10 @@ def rental_feed(now):
 def rental_archive_day(day, now):
     url = f"https://raw.githubusercontent.com/adriannutiu/gpu-rental-prices/main/data/snapshots/{day}.json"
     snapshot = json_feed([url])
-    if snapshot["date"] != day:
+    observed = timestamp(snapshot["generated_at"])
+    if snapshot["date"] != day or not observed or observed > now or observed.date().isoformat() != day:
         raise ValueError(f"GPU Rental Prices archive did not return {day}")
-    return rental_quotes(snapshot, rental_errata(), now), snapshot["generated_at"]
+    return rental_quotes(snapshot, rental_errata(), observed), snapshot["generated_at"]
 
 
 def historical_rental():
@@ -477,6 +488,76 @@ def freshness(checked, now):
     if checked and now - checked <= timedelta(hours=48):
         return "ok"
     return "stale"
+
+
+def benchmark_samples(directory, today):
+    samples = defaultdict(lambda: defaultdict(dict))
+    # 在合并报价前读原始来源，避免同一家平台被另一个来源替换。
+    for offset in range(PANEL_SEED_DAYS - 1, -1, -1):
+        folder = directory / (today - timedelta(days=offset)).isoformat()
+        for path in sorted(folder.glob("*.json.gz")):
+            with gzip.open(path, "rt", encoding="utf-8") as handle:
+                archive = json.load(handle)
+            for dataset, feed in archive["sources"].items():
+                source = BENCHMARK_SOURCES.get(dataset)
+                checked = timestamp(feed.get("checked"))
+                if not source or not checked or checked.date() > today:
+                    continue
+                day = checked.date().isoformat()
+                lows = defaultdict(dict)
+                for quote in verified_quotes(feed["quotes"], day):
+                    if quote["market"] != "on_demand":
+                        continue
+                    providers = lows[quote["gpu"]]
+                    current = providers.get(quote["provider"])
+                    if current is None or quote["price"] < current["price"]:
+                        providers[quote["provider"]] = quote
+                for gpu, providers in lows.items():
+                    samples[gpu][source].setdefault(day, []).append((checked, providers))
+    return samples
+
+
+def select_benchmark_panel(sources):
+    candidates = []
+    for source, days in sources.items():
+        # 用至少三个有报价的日期选样本，优先选择实测日期覆盖更广的来源。
+        eligible = [set(max(snapshots, key=lambda item: item[0])[1]) for snapshots in days.values()]
+        eligible = [providers for providers in eligible if len(providers) >= 2]
+        if len(eligible) >= 3:
+            providers = sorted(set.intersection(*eligible))
+            if len(providers) >= 2:
+                candidates.append((len(eligible), len(providers), source, providers))
+    if candidates:
+        _, _, source, providers = max(candidates)
+        return {"source": source, "providers": providers, "points": []}
+    return None
+
+
+def update_benchmarks(previous, directory, now):
+    benchmarks = dict(previous)
+    for gpu, sources in sorted(benchmark_samples(directory, now.date()).items()):
+        panel = benchmarks.get(gpu) or select_benchmark_panel(sources)
+        if not panel:
+            continue
+        source = panel["source"]
+        providers = panel["providers"]
+        points = {point["date"]: point for point in panel["points"]}
+        for day, snapshots in sources.get(source, {}).items():
+            # 样本一旦确定就持久化，只接受同一来源、该日全员齐全的快照。
+            complete = [(checked, lows) for checked, lows in snapshots if all(provider in lows for provider in providers)]
+            if not complete:
+                continue
+            _, lows = sorted(complete, key=lambda item: item[0])[-1]
+            quotes = [lows[provider] for provider in providers]
+            cheapest = min(quotes, key=lambda quote: quote["price"])
+            points[day] = make_point(
+                day, median(quote["price"] for quote in quotes), len(providers), source, "daily",
+                segment="observed", lowestQuote={
+                    "provider": cheapest["provider"], "value": cheapest["price"], "url": cheapest["source"],
+                },
+            )
+        benchmarks[gpu] = dict(panel, points=[points[day] for day in sorted(points)])
+    return benchmarks
 
 
 def refresh(previous, now, *, archive_dir=None):
@@ -593,17 +674,22 @@ def refresh(previous, now, *, archive_dir=None):
     quote_times = [checked for checked in quote_times if checked]
     if previous_updated := timestamp(previous.get("updated")):
         quote_times.append(previous_updated)
+    benchmarks = previous.get("dailyBenchmarks", {})
+    if archive_dir is not None:
+        benchmarks = update_benchmarks(benchmarks, archive_dir, now)
+    all_gpus.update(benchmarks)
+    all_providers.update(provider for panel in benchmarks.values() for provider in panel["providers"])
     return {
         "updated": iso_utc(max(quote_times)),
         "providers": metadata_for(previous, normalize_metadata(results.get("providers", {}), "providers"),
                                   all_providers, "providers", {}),
         "gpus": metadata_for(previous, normalize_metadata(results.get("gpus", {}), "gpus"), all_gpus, "gpus", mem),
         "quotes": sorted(quotes, key=lambda quote: (*series_key(quote), quote["price"], quote.get("region", ""))),
-        "series": series, "index": index, "sources": list(source_rows.values()),
+        "series": series, "dailyBenchmarks": benchmarks, "index": index, "sources": list(source_rows.values()),
         "notes": [
             "Prices are USD per GPU-hour. Node rates are divided by the required GPU count. Billing scope, minimum commitment and availability can vary.",
             "Per-provider history shows the lowest publicly quoted rate in each market among the configurations observed.",
-            "The daily global on-demand benchmark uses the median of observed provider lows. Earlier weekly medians come from GPU Economy.",
+            "The daily on-demand benchmark uses the median of a fixed provider sample from one source per GPU. Earlier weekly medians come from GPU Economy.",
             "Coverage varies by date, provider, model and market. Gaps reflect missing observations.",
             "Older or unconfirmed quotes preserve the upstream verification date. Listed prices can change and may omit CPU, network, storage or taxes.",
         ],

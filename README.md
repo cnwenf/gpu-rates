@@ -8,8 +8,8 @@ Compare public cloud GPU rental prices per GPU-hour. Filter current offers by GP
 
 - Rates are displayed in USD per GPU-hour. A multi-GPU instance may have a minimum quantity and include CPU, memory, or networking in the listed price.
 - On-demand prices, spot or preemptible prices, marketplace capacity, and other billing markets are identified separately.
-- The daily global benchmark is the median of each provider’s lowest observed on-demand quote on the same UTC date. It uses [GPU Economy](https://gpueconomy.com/data) and [GPU Rental Prices](https://gpurentalprices.com/data) and requires at least two providers. Earlier points for each GPU come from [GPU Economy’s weekly per-model file](https://gpueconomy.com/data#history-json).
-- Source coverage can change over time. Missing dates remain gaps. The chart data table shows provider counts, data sources, and the lowest quote link when available. The separate [H100 SXM Price Index](https://gpueconomy.com/price-index) uses its own panel rules.
+- Each daily GPU benchmark uses one source and a fixed sample of providers. The initial sample comes from providers present in every qualifying snapshot day for that source during a 14-day archive window. It requires at least two providers and three qualifying days, and favors the source that covers more dates. Each point is the median of those same providers’ lowest verified on-demand quotes on one UTC date.
+- A missing provider leaves a gap. The chart lists the sample, the source, and the lowest quote link. Earlier weekly points come from [GPU Economy’s weekly per-model file](https://gpueconomy.com/data#history-json). The separate [H100 SXM Price Index](https://gpueconomy.com/price-index) uses its own panel rules.
 - Provider curves use the lowest observed offer for the selected period and billing market. Check the source link for current rental terms and capacity.
 
 ## Data sources

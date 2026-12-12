@@ -9,7 +9,7 @@
   <link rel="canonical" href="https://cnwenf.github.io/gpu-rates/">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css?v=3">
-  <script type="module" src="app.mjs?v=6"></script>
+  <script type="module" src="app.mjs?v=7"></script>
 </head>
 <body>
   <a class="skip-link" href="#compare" data-copy="skip">Skip to prices</a>
@@ -76,11 +76,12 @@
           <div id="index-chart" class="plot"></div>
           <p id="index-caption" class="chart-caption history-caption" aria-live="polite"></p>
           <div id="index-legend" class="legend"></div>
-          <p class="chart-caption" data-copy="benchmarkMethod">For each UTC day, take each provider’s lowest observed on-demand rate, then take the median across providers.</p>
+          <p class="chart-caption" data-copy="benchmarkMethod">Daily points show the median of the lowest on-demand quote from each provider in a fixed sample.</p>
           <details class="data-details index-method" id="index-method" hidden>
             <summary data-copy="benchmarkMethodology">Sources and calculation</summary>
-            <p data-copy="benchmarkObserved">Daily rates use quotes from GPU Economy and GPU Rental Prices. Earlier weekly rates come from GPU Economy.</p>
-            <p data-copy="benchmarkGaps">Provider coverage varies over time. Dates with fewer than two providers or missing data are left blank.</p>
+            <p id="index-panel" hidden></p>
+            <p data-copy="benchmarkObserved">Each GPU uses one source for the daily sample. Earlier weekly points use GPU Economy’s published benchmark.</p>
+            <p data-copy="benchmarkGaps">A daily point requires a verified quote from every provider in the sample on that UTC date.</p>
             <a href="https://gpueconomy.com/data#history-json" target="_blank" rel="noopener noreferrer" data-copy="weeklyFile">Weekly data and fields</a>
           </details>
           <details class="data-details" id="index-data" hidden>
@@ -222,7 +223,7 @@
     </div>
     <div class="method">
       <p data-copy="quoteMethod">Quoted rates use USD per GPU-hour. Region, card count, availability and commitment affect the final rental cost.</p>
-      <p data-copy="benchmarkMethod">For each UTC day, take each provider’s lowest observed on-demand rate, then take the median across providers.</p>
+      <p data-copy="benchmarkMethod">Daily points show the median of the lowest on-demand quote from each provider in a fixed sample.</p>
       <p data-copy="historyMethod">Charts show published observations. Breaks mark missing periods or a change of source or cadence.</p>
       <p data-copy="providerMethod">Provider curves show the lowest eligible listed rate per period across configurations and regions covered.</p>
     </div>
